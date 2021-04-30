@@ -2,5 +2,5 @@ Welcome to the open-amt-cloud-toolkit wiki!
 
 # Azure related topics
 
-* [Help for provided Azure Deploy ARM Template]https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/wiki/Azure-ACI-Deploy)
+* [Help for provided Azure Deploy ARM Template](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/wiki/Azure-ACI-Deploy)
 * [Deploying Log Analytics Agent](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/wiki/Azure-Log-Analytics-Agent)
