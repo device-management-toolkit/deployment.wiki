@@ -2,7 +2,9 @@
 
 Our team prefers to use [Visual Studio Code](https://code.visualstudio.com/) for our IDE as it is one of the most versatile, configurable and free editors out there. Here's a list of extensions that are recommended for the development experience with the toolkit.
 
-## Recommended Extensions (Copy and paste these ids into the extensions search in VSCode and Install):
+## Recommended Extensions
+Copy and paste these ids into the extensions search in VSCode and Install:
+
 - ms-azuretools.vscode-docker (for working with Docker)
 - angular.ng-template (for working with our Sample-Web-UI)
 - streetsidesoftware.code-spell-checker (For ensuring we catch mispelled (<--see what I did there) things in our code0
@@ -45,5 +47,23 @@ Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the
 ```
 > It will be similar for RPS, just need to update the ENV var to be RPS instead of MPS
 
-
+Heres's a `launch.json` that can be used for RPC-go. You'll need to launch VSCode as an administrator to be able to debug RPC as it talks to hardware: 
+``` json
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run",
+            "type": "go",
+            "request": "launch",
+            "mode": "auto",
+            "program": "${workspaceFolder}/cmd",
+            "args": [
+                "amtinfo",
+                "-bld"
+            ]
+        }
+    ]
+}
+```
 
