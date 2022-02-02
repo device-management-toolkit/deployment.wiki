@@ -5,13 +5,13 @@ Our team prefers to use [Visual Studio Code](https://code.visualstudio.com/) for
 ## Recommended Extensions
 Copy and paste these ids into the extensions search in VSCode and Install:
 
-- ms-azuretools.vscode-docker (for working with Docker)
+- ms-azuretools.vscode-docker (for working with Docker) https://code.visualstudio.com/docs/containers/overview
 - angular.ng-template (for working with our Sample-Web-UI)
 - streetsidesoftware.code-spell-checker (For ensuring we catch mispelled (<--see what I did there) things in our code0
 - dbaeumer.vscode-eslint (For highlight, and enforcing our coding style -- we use standardjs rules https://standardjs.com/#why-should-i-use-javascript-standard-style)
 - github.vscode-pull-request-github (This helps make code reviews a little easier)
 - eamodio.gitlens (Helps to see who did what, you know, to work with the right people when things break :D ) 
-- golang.go ( For go development -- make sure you install all the go related tools! )
+- golang.go ( For go development -- make sure you install all the go related tools! ) https://code.visualstudio.com/docs/languages/go
 - orta.vscode-jest ( Helps for running our Jest based tests)
 - ms-vsliveshare.vsliveshare (We use liveshare for peer programming. For those real sticky situations, the ones were it takes 30 minutes to get to where it breaks again and you need a second pair of eyes)
 - equinusocio.vsc-material-theme (To make the editor look good)
@@ -19,7 +19,17 @@ Copy and paste these ids into the extensions search in VSCode and Install:
 - adamhartford.vscode-base64 (For converting text back and forth to base64 since we do that a lot)
 - redhat.vscode-yaml ('Cuz YAML whitespace can be a pain)
 
+One thing we encourage is HOTKEYS! https://code.visualstudio.com/shortcuts/keyboard-shortcuts-windows.pdf 
+The most important ones: 
+- Ctrl+Shift+P to bring up the command pallet and search for what you want to do. Turn on code coverage? Toggle the minimap? Convert a word to uppercase? launch a docker compose file? You can do it all from this pallet menu!
+- Ctrl+P to open a file if you know the name. Don't go hunting for files in the explorer!!!
+
+## Source Control
+Everything we do is here on Github. Git support is built into VSCode, check out https://code.visualstudio.com/docs/editor/versioncontrol to learn how to use VSCode's version control features. Sometimes though, you'll have to leverage the git-cli directly, and in that case you can use the integrated terminal: https://code.visualstudio.com/docs/editor/integrated-terminal. 
+
+
 ## Debugging 
+To learn more about debugging in VSCode. Check out: https://code.visualstudio.com/docs/editor/debugging 
 ### Typescript/NodeJS
 Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the root of each project. This is from a Windows machine, Linux may require the paths to be changed:
 ``` json
