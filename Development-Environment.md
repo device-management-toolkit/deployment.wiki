@@ -19,7 +19,8 @@ Copy and paste these ids into the extensions search in VSCode and Install:
 - adamhartford.vscode-base64 (For converting text back and forth to base64 since we do that a lot)
 - redhat.vscode-yaml ('Cuz YAML whitespace can be a pain)
 
-## Debugging for Typescript/NodeJS
+## Debugging 
+### Typescript/NodeJS
 Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the root of each project. This is from a Windows machine, Linux may require the paths to be changed:
 ``` json
 {
@@ -46,7 +47,7 @@ Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the
 }
 ```
 > It will be similar for RPS, just need to update the ENV var to be RPS instead of MPS
-
+### Go
 Heres's a `launch.json` that can be used for RPC-go. You'll need to launch VSCode as an administrator to be able to debug RPC as it talks to hardware: 
 ``` json
 {
