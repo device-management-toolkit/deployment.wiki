@@ -38,6 +38,19 @@ Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the
     "configurations": [
         {
             "type": "node",
+            "name": "vscode-jest-tests",
+            "request": "launch",
+            "program": "${workspaceFolder}/node_modules/jest/bin/jest",
+            "args": [
+                "<<filename>>.test.ts"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "internalConsoleOptions": "neverOpen",
+            "disableOptimisticBPs": true
+        },
+        {
+            "type": "node",
             "request": "launch",
             "name": "Launch Program",
             "env": {
