@@ -33,9 +33,11 @@ To learn more about debugging in VSCode. Check out: https://code.visualstudio.co
 
 ### Required Running Services
 The core microservices of RPS and MPS both require a database (PostgreSQL) and a secret provider (Vault). The easiest way to run these dependencies is with Docker. Using the docker-compose file in open-amt-cloud-toolkit, and ensuring the .env file has been updated with a proper database username/password and vault token you can run these dependencies with
-`docker-compose up -d db vault`. While Kong is used as the API Gateway for our Getting Started/Production flows, when in development, Kong is essentially not used when running the services natively.
+`docker-compose up -d db vault`. While Kong is used as the API Gateway for our Getting Started/Production flows, when in development, Kong is essentially not used when running the services natively. This has a couple implications, that the services are not served over `https` (since Kong serves the cert) and that the paths for each service need to leverage the port. For example, instead of `https://[ipaddress]/mps` to access MPS apis, you would use `http://[ipaddress]:3000`. Check the logs/config for which port each service is listening on. 
 
 ### Configuration
+
+#### MPS/RPS
 Once the dependencies are up, check to make sure your `.mpsrc` and `.rpsrc` have the correct database connection string and vault token that matches what you configured for db and vault. These files are used in development as default values and .env files can overwrite them. Make sure your `.mpsrc` files are configured per the docs located here: https://open-amt-cloud-toolkit.github.io/docs/2.1/GetStarted/setup/#set-environment-variables (the ones with the `MPS_` prefix). 
 
 ### Typescript/NodeJS
