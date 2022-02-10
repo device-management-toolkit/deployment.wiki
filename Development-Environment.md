@@ -30,6 +30,14 @@ Everything we do is here on Github. Git support is built into VSCode, check out 
 
 ## Debugging 
 To learn more about debugging in VSCode. Check out: https://code.visualstudio.com/docs/editor/debugging 
+
+### Required Running Services
+The core microservices of RPS and MPS both require a database (PostgreSQL) and a secret provider (Vault). The easiest way to run these dependencies is with Docker. Using the docker-compose file in open-amt-cloud-toolkit, and ensuring the .env file has been updated with a proper database username/password and vault token you can run these dependencies with
+`docker-compose up -d db vault`. While Kong is used as the API Gateway for our Getting Started/Production flows, when in development, Kong is essentially not used when running the services natively.
+
+### Configuration
+Once the dependencies are up, check to make sure your `.mpsrc` and `.rpsrc` have the correct database connection string and vault token that matches what you configured for db and vault. These files are used in development as default values and .env files can overwrite them. Make sure your `.mpsrc` files are configured per the docs located here: https://open-amt-cloud-toolkit.github.io/docs/2.1/GetStarted/setup/#set-environment-variables (thes ones with the MPS_ prefix). 
+
 ### Typescript/NodeJS
 Here is a sample `launch.json` file for MPS that goes in a .vscode folder at the root of each project. This is from a Windows machine, Linux may require the paths to be changed:
 ``` json
