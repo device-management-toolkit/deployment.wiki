@@ -1,4 +1,5 @@
 # March 2023 
+Video: [March 2023 Release Roundup Event ](https://www.youtube.com/watch?v=TO1c9JaIYOM)
 ## Focuses
 * Wired 802.1x for AMT devices
 * Enterprise Assistant
