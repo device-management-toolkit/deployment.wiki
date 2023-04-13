@@ -14,6 +14,8 @@ Sample Web UI has new section "IEEE 802.1x". For each AMT profile, there can onl
 
 Demo is run on a docker compose stack with all the Open AMT Cloud Toolkit Components. The Enterprise Assistant is run on a Windows Server, which is configured with the domain services and certificate authority.
 
+Command: .\rpc.exe activate -u "wss//[ip address]/activate" -n profile acm -v 
+
 Functions the same as other device management functionality. 
 
 ## Next Steps 
