@@ -1,5 +1,5 @@
 # March 2023 
-Video: [March 2023 Release Roundup Event ](https://www.youtube.com/watch?v=TO1c9JaIYOM)
+Video: [https://files.slack.com/files-pri/T2D855GHX-F052QRXV8FR/open-amt-release-mar23-announcement-thumbnail.png](https://www.youtube.com/watch?v=TO1c9JaIYOM)
 ## Focuses
 * Wired 802.1x for AMT devices
 * Enterprise Assistant
