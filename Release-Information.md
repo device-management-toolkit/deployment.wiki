@@ -1,7 +1,7 @@
 # March 2023 
-Video: 
-![open-amt-release-mar23-announcement-thumbnail](https://user-images.githubusercontent.com/106174728/231868774-719fea04-0bd1-4d39-a3f6-8144d28713be.png)
-https://www.youtube.com/watch?v=TO1c9JaIYOM
+
+## Recording
+[![open-amt-release-mar23-announcement-thumbnail](https://user-images.githubusercontent.com/106174728/231868774-719fea04-0bd1-4d39-a3f6-8144d28713be.png)](https://www.youtube.com/watch?v=TO1c9JaIYOM)
 
 ## Focuses
 * Wired 802.1x for AMT devices
