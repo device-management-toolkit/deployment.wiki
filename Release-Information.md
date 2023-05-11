@@ -25,5 +25,7 @@ Functions the same as other device management functionality.
 * Enable wireless 802.1x configurations
 * Giving more control to ISV's 
 
+# April 2023 
 
-  
+## Recording 
+[![![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/97aca491-78d2-4806-9c16-83d5df1db554)](https://user-images.githubusercontent.com/106174728/231868774-719fea04-0bd1-4d39-a3f6-8144d28713be.png)](https://www.youtube.com/watch?v=Fnef-nnvdsQ)
