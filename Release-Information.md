@@ -37,3 +37,6 @@ Functions the same as other device management functionality.
 ## Background 
 Currently we have implemented one off protocol EAP TLS, implemented wired 802.1x, now moved to implementing wireless 802.1x. Uses same UI as wired interface, API implementation so be a familiar 802.1x call, wiredInterface should be set to false pixie timeout isn't used and you can provide OFF protocol depending on which one is being used.
 
+## Demo
+## Next Steps
+
