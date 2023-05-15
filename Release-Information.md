@@ -35,8 +35,21 @@ Functions the same as other device management functionality.
 * Enhancements for RPC-go 
 
 ## Background 
-Currently we have implemented one off protocol EAP TLS, implemented wired 802.1x, now moved to implementing wireless 802.1x. Uses same UI as wired interface, API implementation so be a familiar 802.1x call, wiredInterface should be set to false pixie timeout isn't used and you can provide OFF protocol depending on which one is being used.
+Currently we have implemented one off protocol EAP TLS and wired 802.1x so naturally the focus was moving to implement wireless 802.1x. Wireless 802.1x protocol uses same user interface as the wired protocol. API implementation should also be a familiar, however there are slight differences,  wiredInterface should be set to false, pixie timeout isn't used, and you can provide the OFF protocol depending on which one is being used. Another change is that once the wireless 802.1x is created you can then provide that as part of your wireless configuration.  
+
+For WSMAN messages, the packages we have today it is written in TypeScript, this release covers the new Go-WSMAN messages. Plan is to use this functionality to configure AMT in a local capacity. There is more communication with AMT in this package. 
+
+Documentation ability to create a general settings message 
+* message := amtClass.GeneralSettings.Get()
+
+Then create a new WSMAN client
+* client := wsman.NewClient("http://localhost:16992/"wsman, username, password, true)
+* response, err := client.Post(message)  
 
 ## Demo
-## Next Steps
+Starting in the user interface, the demo begins with the going to the tab "IEEE 802.1x". From there a new profile is created and there are two options presented: Wired and Wireless. It is important to note that whatever profile is created in this tab has to be associated with a wireless config profile. When creating a wireless config, under "Authentication Method", choosing WPA IEEE 802.1x or WPA2 IEEE 802.1x gives the option to then use the "802.1x Configuration" category in order to allow association with IEEE 802.1x profile. For the sake of the demo, an ACM profile was already created and under the section "Associated Wireless Profiles" the wireless profiles that were created earlier in the demo are then added to that section. From there the profile is activated on an AMT 12 machine. 
 
+The demo then shifts to RPC-Go which shows the new Go-WSMAN Messages repository. A PowerShell command is run: **go run ./cmd/main.go local -configpath .\ieee8021xconfig.yaml**. Can check MeshCommander and refresh certificates to see if appropriate certificates were added. 
+
+## Next Steps
+Plans going forward is to continue to provide more flexibility to ISP's. Looking to June release we want to make the features available for customers, end of May the goal is for at least a preview feature. 
