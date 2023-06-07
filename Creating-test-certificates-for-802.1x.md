@@ -1,4 +1,4 @@
-> Note: If you're using Windows and using gitbash, prefix all the commands with `winpty ` to as to ensure openssl captures input correctly.
+> Note: If you're using Windows and using gitbash, prefix all the commands with `winpty ` so as to ensure openssl captures input correctly.
 
 ### 1. Create the CA Private Key:
 
