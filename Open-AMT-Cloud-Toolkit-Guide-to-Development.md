@@ -2,8 +2,15 @@
 * **Docker**: Used to build, test, and deploy applications. Containers have everything a software needs to run like libraries, tools, etc. 
 * **Kubernetes**: Used for automating software deployment, scaling, and management 
 # Key Libraries and Dependencies 
-## TypeScript 
-## Golang 
+## xState 
+* JavaScript library 
+* Models states in applications (state management scenarios) 
+* Components include states, events, transitions, hierarchical states, side effects, and visualization/debugging 
+* Creates the opportunity to implement better code as these components help paint a strong picture of how the system will be operating in it's various different aspects 
+## RXjs 
+* Also a JavaScript library 
+* Works in handling asynchronous events, system event manipulations, data, and real time applications 
+* It is another way to help create more refined code as it offers a way to better understand complex events that may take place within a system  
 # MPS/RPS/RPC File Structures 
 ## MPS
 * Main development section is the **src** drop down, most files regarding development will be there 
