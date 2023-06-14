@@ -23,6 +23,10 @@
 # Tools for Testing and Validation 
 ## Postman 
 * The tool allows for API testing which allows us to test to see if we are generating the right responses from the specific API calls (GET, POST, DELETE). Open amt cloud toolkit's **mps** and **rps** both have a folders called "src", within them there is a "test" folder, and within that folder there is another subfolder called "collections". Here there is a collections.json file and a envionment.json file that can be imported into Postman to conduct the API tests. 
-# CI/CD and E2E Flows (In Progress)
+# CI/CD and E2E Flows
+## E2E
+* If you have access to the repo a good first step is to check it out (Private): https://github.com/open-amt-cloud-toolkit/e2e-testing
+* This is for the nightly _automated_ E2E tests 
+* 
 # Helpful Links and Docs 
 * Debug Environment Setup ([DebugEnvironmentSetup.md](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/files/11737448/DebugEnvironmentSetup.md))
