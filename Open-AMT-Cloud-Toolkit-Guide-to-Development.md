@@ -29,6 +29,7 @@
 * This is for the nightly _automated_ E2E tests 
 * To run an E2E test check out the repo, click on **_Actions_** on the top toolbar, then on the left hand side of the screen click on **_OpenAMT E2E_**, then hit the drop down **_Run Workflow_** and select the branch which you want to build and test 
 * There are certain machines that have ACM and CCM pipelines that automate builds from different branches to ensure that the toolkit still operates properly 
+* There are several .yml which help control the automation and flow of the E2E tests 
 ## CI/CD 
 # Helpful Links and Docs 
 * Debug Environment Setup ([DebugEnvironmentSetup.md](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/files/11737448/DebugEnvironmentSetup.md))
