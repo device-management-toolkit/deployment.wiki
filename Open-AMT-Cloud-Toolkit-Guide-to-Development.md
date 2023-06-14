@@ -7,7 +7,7 @@
 * Models states in applications (state management scenarios) 
 * Components include states, events, transitions, hierarchical states, side effects, and visualization/debugging 
 * Creates the opportunity to implement better code as these components help paint a strong picture of how the system will be operating in it's various different aspects 
-## RXjs 
+## RxJS
 * Also a JavaScript library 
 * Works in handling asynchronous events, system event manipulations, data, and real time applications 
 * It is another way to help create more refined code as it offers a way to better understand complex events that may take place within a system  
@@ -27,6 +27,7 @@
 ## E2E
 * If you have access to the repo a good first step is to check it out (Private): https://github.com/open-amt-cloud-toolkit/e2e-testing
 * This is for the nightly _automated_ E2E tests 
-* 
+* To run an E2E test check out the repo, click on _Actions_ on the top toolbar, then on the left hand side of the screen click on _OpenAMT E2E_, then hit the drop down _Run Workflow_ and select the branch which you want to build and test 
+* There are certain machines that have ACM and CCM pipelines that automate builds from different branches to ensure that the toolkit still operates properly 
 # Helpful Links and Docs 
 * Debug Environment Setup ([DebugEnvironmentSetup.md](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/files/11737448/DebugEnvironmentSetup.md))
