@@ -31,5 +31,6 @@
 * There are certain machines that have ACM and CCM pipelines that automate builds from different branches to ensure that the toolkit still operates properly 
 * There are several .yml which help control the automation and flow of the E2E tests 
 ## CI/CD 
+* Umbrella term for anything done in an automated fashion (Continuous Integration). Continuous Deployment the integrated material into production environment
 # Helpful Links and Docs 
 * Debug Environment Setup ([DebugEnvironmentSetup.md](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/files/11737448/DebugEnvironmentSetup.md))
