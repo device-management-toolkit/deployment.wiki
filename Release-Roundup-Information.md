@@ -1,0 +1,59 @@
+# April 2023 
+
+## Recording 
+[![open-amt-release-roundup-apr23-thumbnail_720](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/47525695-3be9-4d80-9ad3-e7caed5a3b9b)](https://www.youtube.com/watch?v=Fnef-nnvdsQ)
+
+https://www.youtube.com/watch?v=Fnef-nnvdsQ
+
+## Focuses 
+* 802.1x Wireless 
+* Enhancements for RPC-go 
+
+## Background 
+Currently we have implemented one off protocol EAP TLS and wired 802.1x so naturally the focus was moving to implement wireless 802.1x. Wireless 802.1x protocol uses same user interface as the wired protocol. API implementation should also be a familiar, however there are slight differences,  wiredInterface should be set to false, pixie timeout isn't used, and you can provide the OFF protocol depending on which one is being used. Another change is that once the wireless 802.1x is created you can then provide that as part of your wireless configuration.  
+
+For WSMAN messages, the packages we have today it is written in TypeScript, this release covers the new Go-WSMAN messages. Plan is to use this functionality to configure AMT in a local capacity. There is more communication with AMT in this package. 
+
+Documentation ability to create a general settings message 
+* message := amtClass.GeneralSettings.Get()
+
+Then create a new WSMAN client
+* client := wsman.NewClient("http://localhost:16992/"wsman, username, password, true)
+* response, err := client.Post(message)  
+
+## Demo
+Starting in the user interface, the demo begins with the going to the tab "IEEE 802.1x". From there a new profile is created and there are two options presented: Wired and Wireless. It is important to note that whatever profile is created in this tab has to be associated with a wireless config profile. When creating a wireless config, under "Authentication Method", choosing WPA IEEE 802.1x or WPA2 IEEE 802.1x gives the option to then use the "802.1x Configuration" category in order to allow association with IEEE 802.1x profile. For the sake of the demo, an ACM profile was already created and under the section "Associated Wireless Profiles" the wireless profiles that were created earlier in the demo are then added to that section. From there the profile is activated on an AMT 12 machine. 
+
+The demo then shifts to RPC-Go which shows the new Go-WSMAN Messages repository. A PowerShell command is run: **go run ./cmd/main.go local -configpath .\ieee8021xconfig.yaml**. Can check MeshCommander and refresh certificates to see if appropriate certificates were added. 
+
+## Next Steps
+Plans going forward is to continue to provide more flexibility to ISP's. Looking to June release we want to make the features available for customers, end of May the goal is for at least a preview feature. 
+
+# March 2023 
+
+## Recording
+[![open-amt-release-mar23-announcement-thumbnail](https://user-images.githubusercontent.com/106174728/231868774-719fea04-0bd1-4d39-a3f6-8144d28713be.png)](https://www.youtube.com/watch?v=TO1c9JaIYOM)
+
+https://www.youtube.com/watch?v=TO1c9JaIYOM
+
+## Focuses
+* Wired 802.1x for AMT devices
+* Enterprise Assistant
+
+## Background
+Enterprise Assistant is a C# application that can be built and run as a standalone desktop app or a background service. Functions as a relay between RPS and other microservices. 
+
+When a call gets made from RPC to configure 802.1x, it passes through RPS which talks to the Enterprise Assistant, which can then make the certificate request, TLS request, etc. 
+
+## Demo 
+Sample Web UI has new section "IEEE 802.1x". For each AMT profile, there can only be one 802.1x profile. As of right now, can only create one IEEE 802.1x profile. 
+
+Demo is run on a docker compose stack with all the Open AMT Cloud Toolkit Components. The Enterprise Assistant is run on a Windows Server, which is configured with the domain services and certificate authority.
+
+Command: .\rpc.exe activate -u "wss//[ip address]/activate" -n profile acm -v 
+
+Functions the same as other device management functionality. 
+
+## Next Steps 
+* Enable wireless 802.1x configurations
+* Giving more control to ISV's 
