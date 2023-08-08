@@ -1,7 +1,7 @@
 # July 2023 
 
 ## Recording 
-[![open-amt-release-roundup-apr23-thumbnail_720](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/47525695-3be9-4d80-9ad3-e7caed5a3b9b)](https://www.youtube.com/watch?v=02CyrED5YJs)
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/5d7e90e5-c6a2-411a-b0dc-30bebbc671a8)(https://www.youtube.com/watch?v=02CyrED5YJs)
 
 https://www.youtube.com/watch?v=02CyrED5YJs
 
