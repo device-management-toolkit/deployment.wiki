@@ -1,7 +1,7 @@
 # July 2023 
 
 ## Recording 
-![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/5d7e90e5-c6a2-411a-b0dc-30bebbc671a8)(https://www.youtube.com/watch?v=02CyrED5YJs)
+[![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/5d7e90e5-c6a2-411a-b0dc-30bebbc671a8)](https://www.youtube.com/watch?v=02CyrED5YJs)
 
 https://www.youtube.com/watch?v=02CyrED5YJs
 
