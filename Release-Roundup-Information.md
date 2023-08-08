@@ -1,10 +1,35 @@
+# July 2023 
+
+## Recording 
+[![open-amt-release-roundup-apr23-thumbnail_720](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/47525695-3be9-4d80-9ad3-e7caed5a3b9b)](https://www.youtube.com/watch?v=02CyrED5YJs)
+
+https://www.youtube.com/watch?v=02CyrED5YJs
+*Note: There was an issue with the recording at some point in the video so there is some voiceover summary taking place during the video.
+
+## Focuses 
+* RPC-Go features 
+* Consul 
+
+## Background 
+Features that have been implemented in this release include local deactivation of ACM, local CCM activation, and Move to ACM (upgrade from CCM activated device straight to Admin Control Mode). The main focus of this release was to give our customers more options when working with the toolkit. 
+
+## Demo 
+The first demo shows off the new feature of being able to deactivate locally through RPC. The command used is **rpc deactivate -local -password P@ssw0rd**. The -local is the main change here and allows the deactivation to run faster. 
+
+The second part of the demo shows a local _activation_ into Client Control Mode. The command used **rpc activate -local -password P@ssw0rd**. Note to actual configure CIRA the user will still need to go through RPS. 
+
+The third part of the demo allows shows off the ability to take an already activated Client Control Mode device and pass in an activation command such as **rpc activate -u "wss://192.168.88.201/activate" -password P@ssw0rd -profile acm -n -v** to upgrade the device directly from Client Control Mode to Admin Control Mode without having to deactivate to a pre-provisioning state in between. There will be a new message in the status section once the command is done running that says "Upgraded to Admin Control Mode". 
+
+
+## Next Steps 
+
 # April 2023 
 
 ## Recording 
 [![open-amt-release-roundup-apr23-thumbnail_720](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/47525695-3be9-4d80-9ad3-e7caed5a3b9b)](https://www.youtube.com/watch?v=Fnef-nnvdsQ)
 
 https://www.youtube.com/watch?v=Fnef-nnvdsQ
-
+ 
 ## Focuses 
 * 802.1x Wireless 
 * Enhancements for RPC-go 
