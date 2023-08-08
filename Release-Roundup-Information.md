@@ -4,7 +4,8 @@
 [![open-amt-release-roundup-apr23-thumbnail_720](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/47525695-3be9-4d80-9ad3-e7caed5a3b9b)](https://www.youtube.com/watch?v=02CyrED5YJs)
 
 https://www.youtube.com/watch?v=02CyrED5YJs
-*Note: There was an issue with the recording at some point in the video so there is some voiceover summary taking place during the video.
+
+**Note: There was an issue with the recording at some point in the video so there is some voiceover summary taking place during the video.
 
 ## Focuses 
 * RPC-Go features 
@@ -20,8 +21,11 @@ The second part of the demo shows a local _activation_ into Client Control Mode.
 
 The third part of the demo allows shows off the ability to take an already activated Client Control Mode device and pass in an activation command such as **rpc activate -u "wss://192.168.88.201/activate" -password P@ssw0rd -profile acm -n -v** to upgrade the device directly from Client Control Mode to Admin Control Mode without having to deactivate to a pre-provisioning state in between. There will be a new message in the status section once the command is done running that says "Upgraded to Admin Control Mode". 
 
+The final demo surrounds Consul. One way to deploy it is setting **CONSUL_ENABLED** in the .env file to true and then go and deploy the docker containers. From there you can see the web UI on localhost:8500 and where MPS and RPS are storing their configs. Consul is currently primarily being used for centralized configuration. It allows scalability, so updating a config will be able to populate throughout the instances instead of having to go to each individual .env file. 
 
 ## Next Steps 
+* Consul will hopefully allow the ability for live updates for changes to configuration
+* Continue to give customers more options and paths to enable ISV's and use it how they want (local CIRA configurations, local profile configurations, and more). 
 
 # April 2023 
 
