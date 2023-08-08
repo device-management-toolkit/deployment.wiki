@@ -15,13 +15,13 @@ https://www.youtube.com/watch?v=02CyrED5YJs
 Features that have been implemented in this release include local deactivation of ACM, local CCM activation, and Move to ACM (upgrade from CCM activated device straight to Admin Control Mode). The main focus of this release was to give our customers more options when working with the toolkit. 
 
 ## Demo 
-The first demo shows off the new feature of being able to deactivate locally through RPC. The command used is **rpc deactivate -local -password P@ssw0rd**. The -local is the main change here and allows the deactivation to run faster. 
+1. The first demo shows off the new feature of being able to deactivate locally through RPC. The command used is **rpc deactivate -local -password P@ssw0rd**. The -local is the main change here and allows the deactivation to run faster. 
 
-The second part of the demo shows a local _activation_ into Client Control Mode. The command used **rpc activate -local -password P@ssw0rd**. Note to actual configure CIRA the user will still need to go through RPS. 
+2. The second part of the demo shows a local _activation_ into Client Control Mode. The command used **rpc activate -local -password P@ssw0rd**. Note to actual configure CIRA the user will still need to go through RPS. 
 
-The third part of the demo allows shows off the ability to take an already activated Client Control Mode device and pass in an activation command such as **rpc activate -u "wss://192.168.88.201/activate" -password P@ssw0rd -profile acm -n -v** to upgrade the device directly from Client Control Mode to Admin Control Mode without having to deactivate to a pre-provisioning state in between. There will be a new message in the status section once the command is done running that says "Upgraded to Admin Control Mode". 
+3. The third part of the demo allows shows off the ability to take an already activated Client Control Mode device and pass in an activation command such as **rpc activate -u "wss://192.168.88.201/activate" -password P@ssw0rd -profile acm -n -v** to upgrade the device directly from Client Control Mode to Admin Control Mode without having to deactivate to a pre-provisioning state in between. There will be a new message in the status section once the command is done running that says "Upgraded to Admin Control Mode". 
 
-The final demo surrounds Consul. One way to deploy it is setting **CONSUL_ENABLED** in the .env file to true and then go and deploy the docker containers. From there you can see the web UI on localhost:8500 and where MPS and RPS are storing their configs. Consul is currently primarily being used for centralized configuration. It allows scalability, so updating a config will be able to populate throughout the instances instead of having to go to each individual .env file. 
+4. The final demo surrounds Consul. One way to deploy it is setting **CONSUL_ENABLED** in the .env file to true and then go and deploy the docker containers. From there you can see the web UI on localhost:8500 and where MPS and RPS are storing their configs. Consul is currently primarily being used for centralized configuration. It allows scalability, so updating a config will be able to populate throughout the instances instead of having to go to each individual .env file. 
 
 ## Next Steps 
 * Consul will hopefully allow the ability for live updates for changes to configuration
