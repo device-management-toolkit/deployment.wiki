@@ -10,7 +10,7 @@ https://www.youtube.com/watch?v=6C0seUYS3ss
 * RPC Local Wifi Configuration 
 
 ## Background 
-Originally we had only supported local configuration for 802.1x profiles, however with this release we fully encompass local wireless, wired, and 802.1x configurations. 
+Originally we had only supported local configuration for 802.1x profiles, however with this release we fully encompass local wireless, wired, and 802.1x configurations along with the addition of our local ACM activation feature being fully implemented. 
 
 ## Demo 
 1. Local ACM activation is now supported along with local CCM activation. The command entered is **rpc.exe activate -local -acm -config ./config.yml**. Within in the config.yml file contain the values for amtPassword, provisioningCert, and provisioningCertPwd, which can also be passed in normally as flags for the command used above. For local ACM activation it is important to trust your operating system as you are passing secrets in. 
