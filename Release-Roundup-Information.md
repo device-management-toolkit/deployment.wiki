@@ -5,6 +5,10 @@
 
 https://www.youtube.com/watch?v=6C0seUYS3ss
 
+## Focuses 
+## Background 
+## Demo 
+## Next Steps 
 # July 2023 
 
 ## Recording 
