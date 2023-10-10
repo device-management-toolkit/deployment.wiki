@@ -9,7 +9,7 @@ https://www.youtube.com/watch?v=CoRHvUu2-eE
 * Quality of Life RPC/Sample Web UI
 
 ## Background 
-We wanted to go with the NoSQL mongo database in order to save device details. Instead of changing the schema every time, we would just store the device information in the mongo database.
+We wanted to go with the NoSQL mongo database in order to save device details. Instead of changing the schema every time, we would just store the device information in the mongo database in order to be able to retrieve device info regardless of if it was connected or not. 
 
 ## Demo
 1. For rpc, there is a now an expansion on amtinfo. In the video the command is **rpc amtinfo -userCert** with that leading to a password prompt. Once the password is inputted, a list of various public key certs will be printed out. This could include TLS certs, CIRA certs, 802.1x certs, etc. Furthermore if we now provide a **-password** flag to the existing **-cert** flag it will print the hashes of system certs and the devices public key certs as well. The command looks like this: **rpc amtinfo -cert -password P@ssw0rd**.
@@ -17,7 +17,7 @@ We wanted to go with the NoSQL mongo database in order to save device details. I
 3. In the Sample Web UI we have added in the ability to edit tags. As the demo in the video shows, if we are in the device tab in the UI, we can go to the tags column and click on the ones we want to edit. We can delete tags and add new ones. Furthermore, a bulk edit allows users to now edit tags that are shared across the devices in the bulk selection. 
 
 ## Next Steps
-* Planning on adding more AMT device data such as firmware versioning, provisioning state, and more to the database in order to store that device information. That way this information can be provided regardless if the device is connected or not. 
+* Planning on adding more AMT device data such as firmware versioning, provisioning state, and more information to the database. 
 
 # August 2023 
 
