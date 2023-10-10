@@ -9,10 +9,16 @@ https://www.youtube.com/watch?v=CoRHvUu2-eE
 * Quality of Life RPC/Sample Web UI
 
 ## Background 
-We wanted to go with the NoSQL mongo database in order to save device details. Instead of changing the schema every time, we would just store the device information in the mongo database. In our .env file there is now a **MPS_DB_PROIVDER=mongo** line at the bottom of the MPS configuration. Note that users can use other database options that utilize the mongo API calls. Furthermore, in the **docker-compose.yml** file there is now mongo section containing the mongo image. The mps and mps-router connection string in this file have been updated from postgres to mongo. 
+We wanted to go with the NoSQL mongo database in order to save device details. Instead of changing the schema every time, we would just store the device information in the mongo database.
+
+## Demo
+1. For rpc, there is a now an expansion on amtinfo. In the video the command is **rpc amtinfo -userCert** with that leading to a password prompt. Once the password is inputted, a list of various public key certs will be printed out. This could include TLS certs, CIRA certs, 802.1x certs, etc. Furthermore if we now provide a **-password** flag to the existing **-cert** flag it will print the hashes of system certs and the devices public key certs as well. The command looks like this: **rpc amtinfo -cert -password P@ssw0rd**.
+2. In our **.env** file there is now a **MPS_DB_PROIVDER=mongo** line at the bottom of the mps configuration. Note that users can use other database options that utilize the mongo API calls. Furthermore, in the **docker-compose.yml** file there is now mongo section containing the mongo image. The mps and mps-router connection string in this file have been updated from postgres to mongo. In the demo in the video, mongo is being run as a docker container. Then using a UI like mongo compass the user can see the devices collection that are in the mps database. 
+3. In the Sample Web UI we have added in the ability to edit tags. As the demo in the video shows, if we are in the device tab in the UI, we can go to the tags column and click on the ones we want to edit. We can delete tags and add new ones. Furthermore, a bulk edit allows users to now edit tags that are shared across the devices in the bulk selection. 
 
 ## Next Steps
-* Planning on adding more AMT device data such as firmware versioning, provisioning state, and more to the database in order to store that device information. That way this information can be provided regardless if the device is connected. 
+* Planning on adding more AMT device data such as firmware versioning, provisioning state, and more to the database in order to store that device information. That way this information can be provided regardless if the device is connected or not. 
+
 # August 2023 
 
 ## Recording 
