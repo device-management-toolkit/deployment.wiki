@@ -1,8 +1,13 @@
 # September 2023 
 
 ## Recording 
-[![open-amt-release-roundup-sep23-thumbnail](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/924e9499-04dc-4885-9aaa-e22c8ecddc46)](https://www.youtube.com/watch?v=CoRHvUu2-eE)
+[![open-amt-release-roundup-sep23-thumbnail](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/b0fe181f-2d43-4464-a094-3f68ac1c2c56)
+(https://www.youtube.com/watch?v=CoRHvUu2-eE)
 
+https://www.youtube.com/watch?v=CoRHvUu2-eE
+
+## Focuses 
+* NoSql 
 # August 2023 
 
 ## Recording 
