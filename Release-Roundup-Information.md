@@ -5,8 +5,14 @@
 
 https://www.youtube.com/watch?v=CoRHvUu2-eE
 ## Focuses 
-* NoSql 
+* NoSQL feature added in MPS 
+* Quality of Life RPC/Sample Web UI
 
+## Background 
+We wanted to go with the NoSQL mongo database in order to save device details. Instead of changing the schema every time, we would just store the device information in the mongo database. In our .env file there is now a **MPS_DB_PROIVDER=mongo** line at the bottom of the MPS configuration. Note that users can use other database options that utilize the mongo API calls. Furthermore, in the **docker-compose.yml** file there is now mongo section containing the mongo image. The mps and mps-router connection string in this file have been updated from postgres to mongo. 
+
+## Next Steps
+* Planning on adding more AMT device data such as firmware versioning, provisioning state, and more to the database in order to store that device information. That way this information can be provided regardless if the device is connected. 
 # August 2023 
 
 ## Recording 
