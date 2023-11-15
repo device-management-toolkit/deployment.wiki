@@ -1,4 +1,26 @@
-# September 2023 
+# October 2023 
+
+## Recording 
+[![open-amt-release-roundup-oct23-thumbnail](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/79c957e1-cff8-415b-a9d4-f30d9e35c7da)](https://www.youtube.com/watch?v=HyiBrjeTNLI)
+
+https://www.youtube.com/watch?v=HyiBrjeTNLI
+## Focuses 
+* RPS 
+* RPC 
+
+## Background 
+In the case of RPS in regards to certificates, we wanted to provide a way to track if the provisioning certificates being used are on the border of expiring or not. In terms of local activation, due to the potential inconvenience of passing that much information to the command line, we have added more ways to use the "-local" flag for activation. 
+
+## Demo
+1. The first change we look at is in RPS and the domains, . It is a new field stored as "expirationDate". In the demo we show the UI and in the domain there is now a field called "Expiration Date" which will show the date of expiration and a countdown of how many days are left till that date.
+2. The second change in this release has to do with the "Device Info" which is passed up to RPC. Now things like firmware version, firmware build, SKU, current mode, etc. are now stored and accessible. This comes in the form of a new rpc-go command called, shown in the demo as **rpc maintenance syncdeviceinfo -u wss://192.168.4.23/maintenance -n**. Once the password is provided it will sync up any new changes to the few key fields we have highlighted. 
+3. The last change is another RPC based change. It is in the form of local activation, which removes the use of going through RPS. In the demo the command looks like this: **rpc activate -local -acm -config \\192.168.4.23\vproShare\config.yaml**. This now can activate the device in ACM. The change here is being able to locally activate by pointing to a remote share with a config file.  
+
+## Next Steps 
+* The goal is to keep capturing more and more data for the "Device Info" field and store it for offline use in case the device loses connection. 
+* Next step for local activation is planned to come in the form of local TLS configuration. 
+
+# September2023 
 
 ## Recording 
 [![open-amt-release-roundup-sep23-thumbnail](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/106174728/2afef397-4022-4ad0-884d-46e56cb43f0f)](https://www.youtube.com/watch?v=CoRHvUu2-eE)
