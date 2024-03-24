@@ -100,4 +100,77 @@ Heres's a `launch.json` that can be used for RPC-go. You'll need to launch VSCod
     ]
 }
 ```
+## Remote Development using OpenSSH
+With the additions of local features in RPC-Go, the ability to remote into a variety of AMT machines to test & debug code is critical.  OpenSSH server should be running on all of your AMT devices that you use for development.  
+
+### Ubuntu Install
+For Ubuntu devices use the following to install and run OpenSSH server:
+1. Open the terminal application for Ubuntu desktop
+2. Type command:
+```bash
+sudo apt-get install openssh-server
+```
+3. Enable the ssh service by typing:
+```bash
+sudo systemctl enable ssh --now
+```
+
+### Windows 11 Install
+For Windows 11 devices use the following to install and run OpenSSH server:
+1. Open up Settings panel (Windows key, type settings).
+2. In the search bar above Home, type: Optional features.
+3. On the "Add an optional features" line click "View features".
+4. In the "Find an available optional feature" search bar, type "OpenSSH".
+5. Select OpenSSH Server and click Next, then click install.
+6. It will take a few minutes for OpenSSH Server to install.
+7. Open up Task Manager and click on Services.
+8. Find ssh-agent in the list (it's alphabetical) and right click, open services.
+9. Find OpenSSH Authentication Agent.  Right click -> Properties. Set Startup Type to automatic.
+10. Find OpenSSH SSH Server (should be next in the list).  Right click -> Properties. Set Startup Type to automatic.
+
+### VS Code configuration
+1. Open VS Code on your development machine (not the AMT machine)
+2. ctrl-shift-p to open the command pallet
+3. type "Remote-SSH" and select Remote-SSH: OpenSSH Configuration File.
+4. Select the config file you want to update.  I use the one stored in my Users folder "C:\Users\your username\\.ssh\config"
+5. Add the specific machine you want to use for remote development.  This is what my config file looks like for the 3 machines I remote dev on:
+```
+Host 192.168.0.38
+  HostName 192.168.0.38
+  User snuc
+Host 192.168.0.82
+  HostName 192.168.0.82
+  User RBHE_MCP
+Host 192.168.0.75
+  HostName 192.168.0.75
+  User hec-mcp
+```
+
+### Connect to remote machine for development
+Open VS Code and make sure you have the Remote Development extension installed.  It should look like this:
+
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/47540908/b458b10f-1b1b-4657-862d-d3f29f9f7563)
+
+In VS Code you should have this icon in the bottom left corner of the window:
+
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/47540908/59d8492a-0565-44d2-aa52-960bec5e9c04)
+
+Click the icon and you'll see drop down menu at the top of the VS Code window.  Select "Connect to Host".  You'll see a list of devices that should match what you configured in the previous section.  Mine looks like this:
+
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/47540908/a7499b12-b046-41a1-b7cb-e98a26b1700e)
+
+Select the device you want to remote connect to.  You'll be prompted for the password associated with the user you put in the config file.  You may have to put the password in twice, that is normal.  
+
+You are now remotely connected to the device's terminal and can enter commands just like you would on your local machine.  The top of VS Code should look something like this when you are connected:
+
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/47540908/16da731f-6d18-4ade-a9f3-630f5cf5cae0)
+
+and the bottom left corner of VS Code should look like this:
+
+![image](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/assets/47540908/d9a872f5-6752-4a1f-b230-69ae5897b98a)
+
+If you have Git installed on the remote machine (required) then you can use all the git commands you would normally use on your local dev machine.  You are now remote developing and there is no longer a need to use a slow remote desktop session!
+
+
+
 
