@@ -16,23 +16,18 @@ Welcome to our Hackathon! 🎉 Below, you'll find a curated list of GitHub issue
 ## 🖥️ UI Issues
 Issues related to frontend development, styling, and user experience.
 
-- [[Issue #101 - Improve Dashboard UI](https://github.com/example/repo/issues/101)](https://github.com/example/repo/issues/101)
-- [[Issue #105 - Dark Mode Support](https://github.com/example/repo/issues/105)](https://github.com/example/repo/issues/105)
-- [[Issue #110 - Improve Accessibility Compliance](https://github.com/example/repo/issues/110)](https://github.com/example/repo/issues/110)
+- [Issue #1584 - Upgrade React](https://github.com/open-amt-cloud-toolkit/ui-toolkit-react/issues/1584)
+- [Issue #2124 - Add support for i18n](https://github.com/open-amt-cloud-toolkit/sample-web-ui/issues/2124)
 
 ## 🌐 API Issues
 Issues related to backend services, API design, and data processing.
 
-- [[Issue #201 - Optimize API Response Time](https://github.com/example/repo/issues/201)](https://github.com/example/repo/issues/201)
-- [[Issue #205 - Implement Rate Limiting](https://github.com/example/repo/issues/205)](https://github.com/example/repo/issues/205)
-- [[Issue #210 - Add Logging to Error Handling](https://github.com/example/repo/issues/210)](https://github.com/example/repo/issues/210)
+- [Issue #499 - Enhance Logging Capability in Console](https://github.com/open-amt-cloud-toolkit/console/issues/499)
 
 ## ☁️ Cloud & Infrastructure
 Issues related to cloud deployment, CI/CD, and infrastructure automation.
 
-- [[Issue #301 - Improve Docker Build Performance](https://github.com/example/repo/issues/301)](https://github.com/example/repo/issues/301)
-- [[Issue #305 - Automate Infrastructure Provisioning](https://github.com/example/repo/issues/305)](https://github.com/example/repo/issues/305)
-- [[Issue #310 - Secure API Gateway with OAuth](https://github.com/example/repo/issues/310)](https://github.com/example/repo/issues/310)
+-TBD
 
 ---
 
