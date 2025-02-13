@@ -18,6 +18,7 @@ Issues related to frontend development, styling, and user experience.
 
 - [Issue #1584 - Upgrade React](https://github.com/open-amt-cloud-toolkit/ui-toolkit-react/issues/1584)
 - [Issue #2124 - Add support for i18n](https://github.com/open-amt-cloud-toolkit/sample-web-ui/issues/2124)
+- [Issue #2491 - Ctrl+Alt+Delete](https://github.com/device-management-toolkit/sample-web-ui/issues/2491)
 
 ## 🌐 API Issues
 Issues related to backend services, API design, and data processing.
