@@ -32,7 +32,7 @@ Issues related to backend services, API design, and data processing.
 Issues related to cloud deployment, CI/CD, and infrastructure automation.
 
 - [Issue #763 - Add Fuzzing to RPC-GO](https://github.com/device-management-toolkit/rpc-go/issues/763)
-
+- [Issue #512 - Add Fuzzing to Console](https://github.com/device-management-toolkit/console/issues/512)
 ---
 
 ## 📌 Guidelines
