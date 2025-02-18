@@ -42,6 +42,6 @@ Issues related to cloud deployment, CI/CD, and infrastructure automation.
 ✅ Include unit tests for all new functionality.  
 ✅ Tag your PR with `hackathon` for easy tracking.  
 
-💡 Need help? Join our [**Discord group**: **Open AMT Cloud Toolkit**](https://discord.gg/WJ43tAfTAs) in the `#hackathon` channel. Post your questions there and reach out to our team!  
+💡 Need help? Join our [**Discord group**: **Device Management Toolkit**](https://discord.gg/WJ43tAfTAs) in the `#hackathon` channel. Post your questions there and reach out to our team!  
 
 Happy hacking! 🚀
