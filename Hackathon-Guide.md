@@ -31,7 +31,7 @@ Issues related to backend services, API design, and data processing.
 ## ☁️ Cloud & Infrastructure
 Issues related to cloud deployment, CI/CD, and infrastructure automation.
 
--TBD
+- [Issue #763 - Add Fuzzing to RPC-GO](https://github.com/device-management-toolkit/rpc-go/issues/763)
 
 ---
 
