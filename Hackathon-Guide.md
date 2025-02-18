@@ -26,6 +26,8 @@ Issues related to backend services, API design, and data processing.
 
 - [Issue #499 - Enhance Logging Capability in Console](https://github.com/open-amt-cloud-toolkit/console/issues/499)
 - [Issue #511 - Add Config Option to Disable Encryption](https://github.com/device-management-toolkit/console/issues/511)
+- [Issue #485 - Update/Replace Dependency](https://github.com/device-management-toolkit/go-wsman-messages/issues/485)
+
 ## ☁️ Cloud & Infrastructure
 Issues related to cloud deployment, CI/CD, and infrastructure automation.
 
