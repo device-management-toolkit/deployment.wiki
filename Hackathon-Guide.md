@@ -22,7 +22,7 @@ Issues related to frontend development, styling, and user experience.
     - Implementation: Not Required
     - Validation: Ideally
 - [Issue #2124 - Add support for i18n](https://github.com/open-amt-cloud-toolkit/sample-web-ui/issues/2124) - Small/Medium
- - AMT Requirements:
+  - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
 - [Issue #2491 - Ctrl+Alt+Delete](https://github.com/device-management-toolkit/sample-web-ui/issues/2491) - Small/Medium
