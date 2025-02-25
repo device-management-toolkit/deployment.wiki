@@ -65,6 +65,10 @@ Issues related to cloud deployment, CI/CD, and infrastructure automation.
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
+- [Issue #383 - Add .devcontainer config files](https://github.com/device-management-toolkit/cloud-deployment/issues/383)
+  - AMT Requirements:
+    - Implementation: Not Required
+    - Validation: Not Required
 ---
 
 ## 📌 Guidelines
