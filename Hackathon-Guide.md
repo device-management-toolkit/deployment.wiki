@@ -3,7 +3,7 @@
 Welcome to our Hackathon! 🎉 Below, you'll find a curated list of GitHub issues categorized by area of expertise. Feel free to choose one that aligns with your skills and interests.
 
 ## 🔥 How to Participate
-1. **Find an Issue**: Browse the categorized list below and select an issue to work on.
+1. **Find an Issue**: Browse the categorized list below and select an issue to work on. Once you find an issue you wish to work on, make a comment that you are taking it. Ideally ping us in the #hackathon2025 channel and we can update in other places to make it more obvious that a given issue is taken.
 2. **Fork the Repository**: Create a fork of the project repository.
 3. **Create a Feature Branch**: Work on your solution in a dedicated branch.
 4. **Follow Conventional Commits**: Ensure commit messages follow [[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)](https://www.conventionalcommits.org/en/v1.0.0/).
