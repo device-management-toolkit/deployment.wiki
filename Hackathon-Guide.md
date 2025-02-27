@@ -37,6 +37,10 @@ Issues related to frontend development, styling, and user experience.
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
+- [Issue #1283 - Output ESM in UI-Toolkit](https://github.com/device-management-toolkit/ui-toolkit/issues/1283) - Medium/Hard
+  - AMT Requirements:
+    - Implementation: Not Required
+    - Validation: Likely Required to ensure everything is working correctly. 
 
 ## 🌐 API Issues
 Issues related to backend services, API design, and data processing.
