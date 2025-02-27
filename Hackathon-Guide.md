@@ -33,7 +33,7 @@ Issues related to frontend development, styling, and user experience.
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
-- [Issue #2519 - Replace moment with date-fns](https://github.com/device-management-toolkit/sample-web-ui/issues/2519)
+- [Issue #2519 - Replace moment with date-fns](https://github.com/device-management-toolkit/sample-web-ui/issues/2519) - Small
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
@@ -69,7 +69,7 @@ Issues related to cloud deployment, CI/CD, and infrastructure automation.
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
-- [Issue #383 - Add .devcontainer config files](https://github.com/device-management-toolkit/cloud-deployment/issues/383)
+- [Issue #383 - Add .devcontainer config files](https://github.com/device-management-toolkit/cloud-deployment/issues/383) - Medium
   - AMT Requirements:
     - Implementation: Not Required
     - Validation: Not Required
