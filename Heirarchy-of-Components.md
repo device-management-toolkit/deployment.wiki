@@ -16,7 +16,7 @@ flowchart TB
 ``` mermaid
 flowchart TB
 
-    Cloud["Cloud Deployment - v2 (Current Deployment"]
+    Cloud["Cloud Deployment - v2 (Current Deployment)"]
 
     Cloud --> MPSRouter["MPS Router"]
     Cloud --> MPS["MPS"]
