@@ -71,7 +71,6 @@ flowchart TB
     Cloud --> Console["Console (Future Direction)"]
 
     Cloud --> SWUI["Sample Web UI"]
-    Cloud --> EA["Enterprise Assistant"]
 
     SWUI --> UITAngular["UI Toolkit Angular"]
     UITAngular --> UIT["UI Toolkit"]
@@ -83,4 +82,6 @@ flowchart TB
     Console --> GoWSMAN
 
     MPS -. "Future Transition" .-> Console
+
+   Cloud --> EA["Enterprise Assistant"]
 ```
