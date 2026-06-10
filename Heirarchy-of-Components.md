@@ -16,7 +16,7 @@ flowchart TB
 ``` mermaid
 flowchart TB
 
-    Cloud["Cloud Deployment"]
+    Cloud["Cloud Deployment - v2 (Current Deployment"]
 
     Cloud --> MPSRouter["MPS Router"]
     Cloud --> MPS["MPS"]
@@ -35,7 +35,7 @@ flowchart TB
     RPC --> GoWSMAN["Go-WSMAN-Messages"]
 ```
 
-## Enterprise Deployment 
+## Enterprise Deployment (On-premises Environment)
 ``` mermaid
 flowchart TB
 
@@ -55,6 +55,9 @@ flowchart TB
 ```
 
 ## Future Direction 
+
+- Replace MPS with Console
+- EA Replacement or Maintenance
 
 ``` mermaid
 flowchart TB
