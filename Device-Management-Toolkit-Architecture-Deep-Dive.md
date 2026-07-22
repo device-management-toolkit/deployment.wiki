@@ -148,7 +148,7 @@ graph TB
     MPS --> Vault
     AMT ==>|"TLS :4433 (CIRA)"| Kong
     Kong ==>|":4433 TCP passthrough"| MPS
-    RPC -.->|"WS :8080"| Kong
+    RPC -.->|"WSS :443 /activate"| Kong
 
     %% DMT-owned components - Blue
     style MPS fill:#1565C0,color:#fff
