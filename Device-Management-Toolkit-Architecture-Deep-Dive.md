@@ -113,7 +113,7 @@ graph TB
     subgraph Cloud["Cloud Services (Docker Compose)"]
         Kong["Kong API Gateway<br/>:443 HTTPS<br/>JWT · CORS · TLS termination"]
 
-        subgraph Core["Core Services (Ours)"]
+        subgraph Core["Core Services"]
             MPS["MPS<br/>Management Presence Server<br/>:4433 CIRA (TLS+APF)<br/>:3000 REST API + WS Relay"]
             RPS["RPS<br/>Remote Provisioning Server<br/>:8081 REST API<br/>:8080 WebSocket (activation)"]
             Router["MPS Router<br/>:8003<br/>Device-affinity TCP proxy"]
@@ -129,7 +129,7 @@ graph TB
 
     subgraph Device["Client Machine (vPro/ISM)"]
         direction TB
-        RPC["RPC-Go Agent<br/>(OS Layer)"]
+        RPC["RPC-Go<br/>(OS Layer)"]
         AMT["Intel AMT<br/>(Firmware Layer)"]
         RPC -->|"LMS (APF) :16992/16993"| AMT
     end
@@ -146,8 +146,9 @@ graph TB
     RPS --> Vault
     MPS --> PG
     MPS --> Vault
-    AMT ==>|"TLS :4433 (CIRA)"| MPS
-    RPC -.->|"WS :8080 (via Kong)"| RPS
+    AMT ==>|"TLS :4433 (CIRA)"| Kong
+    Kong ==>|":4433 TCP passthrough"| MPS
+    RPC -.->|"WS :8080"| Kong
 
     %% DMT-owned components - Blue
     style MPS fill:#1565C0,color:#fff
