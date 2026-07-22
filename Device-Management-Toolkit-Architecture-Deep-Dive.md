@@ -230,7 +230,7 @@ graph LR
 | **3000** | HTTP | MPS Router | MPS | Forward device-affinity routed requests |
 | **3000** | HTTP | RPS | MPS | Register device after activation (`POST /api/v1/devices`) |
 
-#### Services → Backing Stores
+#### Services → Database or Secret Store
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
@@ -239,12 +239,12 @@ graph LR
 | **8200** | HTTP | MPS | Vault | Device MPS passwords, AMT credentials |
 | **8200** | HTTP | RPS | Vault | Provisioning certs, device passwords |
 
-#### Device (On-Box)
+#### On the Device
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
-| **16992/16993** | APF (LMS) | RPC-Go (OS) | Intel AMT (firmware) | Local MEI communication on the client machine |
-
+| **443** | WSS | RPC-Go | Kong (cloud) | Outbound activation/deactivation connection to cloud |
+| **16992/16993** | APF (LMS) | RPC-Go | Intel AMT (firmware) | Local MEI communication on the client machine |
 
 ### 2.3 Database Layout
 
