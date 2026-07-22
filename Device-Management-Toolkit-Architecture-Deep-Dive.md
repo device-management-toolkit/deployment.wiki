@@ -1,5 +1,3 @@
-# Device Management Toolkit (DMT) — Architecture Deep Dive
-
 A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
 
 
