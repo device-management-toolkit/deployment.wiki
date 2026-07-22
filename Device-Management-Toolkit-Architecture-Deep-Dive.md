@@ -2,27 +2,107 @@
 
 A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
 
+
 ## Table of Contents
 
-1. [System Overview & Deployment Architecture](#1-system-overview--deployment-architecture)
-2. [Microservice Roles & Responsibilities](#2-microservice-roles--responsibilities)
-3. [How RPC Operates Internally on the Device](#3-how-rpc-operates-internally-on-the-device)
-4. [RPC-Go to RPS Communication](#4-rpc-go-to-rps-communication)
-5. [Device Lifecycle: Activation to Remote Manageability](#5-device-lifecycle-activation-to-remote-manageability)
-6. [CIRA Connection: Establishment & Maintenance](#6-cira-connection-establishment--maintenance)
-7. [MPS Router: Scaled Deployment & Device Affinity](#7-mps-router-scaled-deployment--device-affinity)
-8. [Command Execution: API Request to Device Action](#8-command-execution-api-request-to-device-action)
-9. [WSMAN Protocol Primer](#9-wsman-protocol-primer)
-10. [APF Protocol Overview](#10-apf-protocol-overview)
-11. [E2E TLS Activation (AMT 19+)](#11-e2e-tls-activation-amt-19)
-12. [Data Storage: Vault vs Database](#12-data-storage-vault-vs-database)
-13. [Sample Web UI: Production Readiness Assessment](#13-sample-web-ui-production-readiness-assessment)
-14. [Security Architecture](#14-security-architecture)
-15. [Appendix: Port & Protocol Reference](#15-appendix-port--protocol-reference)
+1. [Deployment Models & Component Overview](#1-deployment-models--component-overview)
+2. [System Overview & Deployment Architecture](#2-system-overview--deployment-architecture)
+3. [Microservice Roles & Responsibilities](#3-microservice-roles--responsibilities)
+4. [How RPC Operates Internally on the Device](#4-how-rpc-operates-internally-on-the-device)
+5. [RPC-Go to RPS Communication](#5-rpc-go-to-rps-communication)
+6. [Device Lifecycle: Activation to Remote Manageability](#6-device-lifecycle-activation-to-remote-manageability)
+7. [CIRA Connection: Establishment & Maintenance](#7-cira-connection-establishment--maintenance)
+8. [MPS Router: Scaled Deployment & Device Affinity](#8-mps-router-scaled-deployment--device-affinity)
+9. [Command Execution: API Request to Device Action](#9-command-execution-api-request-to-device-action)
+10. [WSMAN Protocol Primer](#10-wsman-protocol-primer)
+11. [APF Protocol Overview](#11-apf-protocol-overview)
+12. [E2E TLS Activation (AMT 19+)](#12-e2e-tls-activation-amt-19)
+13. [Data Storage: Vault vs Database](#13-data-storage-vault-vs-database)
+14. [Sample Web UI: Production Readiness Assessment](#14-sample-web-ui-production-readiness-assessment)
+15. [Security Architecture](#15-security-architecture)
+16. [Appendix: Port & Protocol Reference](#16-appendix-port--protocol-reference)
 
-## 1. System Overview & Deployment Architecture
 
-### 1.1 Component Map
+## 1. Deployment Models & Component Overview
+
+DMT provides **two deployment models**: a cloud deployment (current, production-ready) and an enterprise on-premises deployment (work in progress).
+
+- **Cloud Deployment** — the `v2` branch of the `deployment` repo. Microservice-based, Docker Compose orchestrated, designed for remote management of distributed AMT devices over the internet.
+- **Enterprise Deployment** — the `main` branch of the `deployment` repo. On-premises focused, uses Console for direct LAN-based management. Work in progress.
+
+### 1.1 Deployment Models
+
+```mermaid
+flowchart TB
+
+    DMT["Device Management Toolkit"]
+
+    DMT --> Cloud["Cloud Deployment"]
+    DMT --> Enterprise["Enterprise Deployment"]
+```
+
+### 1.2 Cloud Deployment (v2 — Current)
+
+```mermaid
+flowchart TB
+
+    Cloud["Cloud Deployment - v2 (Current Deployment)"]
+
+    Cloud --> MPSRouter["MPS Router"]
+    Cloud --> MPS["MPS"]
+    Cloud --> RPS["RPS"]
+    Cloud --> RPC["RPC-Go"]
+
+    Cloud --> SWUI["Sample Web UI"]
+    Cloud --> EA["Enterprise Assistant"]
+
+    SWUI --> UITAngular["UI Toolkit Angular"]
+    UITAngular --> UIT["UI Toolkit"]
+
+    MPS --> WSMAN["WSMAN-Messages"]
+    RPS --> WSMAN
+
+    RPC --> GoWSMAN["Go-WSMAN-Messages"]
+```
+
+| Component | Repo | Role |
+|-----------|------|------|
+| **MPS** | `mps` | Management Presence Server — maintains CIRA connections, REST API, WebSocket relay |
+| **RPS** | `rps` | Remote Provisioning Server — activates devices, applies profiles |
+| **MPS Router** | `mps-router` | Device-affinity TCP proxy for horizontal MPS scaling |
+| **RPC-Go** | `rpc-go` | Agent on managed device — communicates with AMT via MEI |
+| **Sample Web UI** | `sample-web-ui` | Angular reference management console |
+| **Enterprise Assistant** | — | Assists with enterprise integration workflows |
+| **UI Toolkit Angular** | `ui-toolkit-angular` | Reusable KVM/SOL/IDER Angular components |
+| **UI Toolkit** | `ui-toolkit` | Core rendering logic (framework-agnostic) |
+| **WSMAN-Messages** | `wsman-messages` | TypeScript SOAP/XML message construction for AMT |
+| **Go-WSMAN-Messages** | `go-wsman-messages` | Go WSMAN message construction + transport + digest auth |
+
+### 1.3 Enterprise Deployment (On-Premises — Work in Progress)
+
+```mermaid
+flowchart TB
+
+    Enterprise["Enterprise Deployment"]
+
+    Enterprise --> Console["Console"]
+    Enterprise --> RPC["RPC-Go"]
+
+    Enterprise --> SWUI["Sample Web UI"]
+    Enterprise --> EA["Enterprise Assistant"]
+
+    SWUI --> UITAngular["UI Toolkit Angular"]
+    UITAngular --> UIT["UI Toolkit"]
+
+    Console --> GoWSMAN["Go-WSMAN-Messages"]
+    RPC --> GoWSMAN
+```
+
+The enterprise model replaces MPS/RPS/Router with a single **Console** binary (Go) that manages devices directly on the LAN. No CIRA tunnel needed — Console communicates with AMT over local WSMAN (ports 16992/16993) using `go-wsman-messages`.
+
+## 2. System Overview & Deployment Architecture
+
+### 2.1 Component Map
 
 DMT is composed of the following core microservices, deployed as Docker containers orchestrated via `docker-compose.yml`:
 
@@ -35,13 +115,13 @@ graph TB
     subgraph Cloud["Cloud Services (Docker Compose)"]
         Kong["Kong API Gateway<br/>:443 HTTPS<br/>JWT · CORS · TLS termination"]
 
-        subgraph Core["Core Services"]
+        subgraph Core["Core Services (Ours)"]
             MPS["MPS<br/>Management Presence Server<br/>:4433 CIRA (TLS+APF)<br/>:3000 REST API + WS Relay"]
             RPS["RPS<br/>Remote Provisioning Server<br/>:8081 REST API<br/>:8080 WebSocket (activation)"]
             Router["MPS Router<br/>:8003<br/>Device-affinity TCP proxy"]
         end
 
-        subgraph Backing["Backing Services"]
+        subgraph Backing["Backing Services (3rd Party)"]
             PG["PostgreSQL :5432<br/>rpsdb + mpsdb"]
             Vault["Vault :8200<br/>Secrets & Certs"]
         end
@@ -49,8 +129,11 @@ graph TB
         WebUI["Sample Web UI<br/>nginx :80"]
     end
 
-    subgraph Device["Client Machine"]
-        AMT["Intel AMT Device<br/>+ RPC-Go Agent"]
+    subgraph Device["Client Machine (vPro/ISM)"]
+        direction TB
+        RPC["RPC-Go Agent<br/>(OS Layer)"]
+        AMT["Intel AMT<br/>(Firmware Layer)"]
+        RPC -->|"LMS (APF) :16992/16993"| AMT
     end
 
     Client -->|HTTPS :443| Kong
@@ -66,19 +149,31 @@ graph TB
     MPS --> PG
     MPS --> Vault
     AMT ==>|"TLS :4433 (CIRA)"| MPS
-    AMT -.->|"WS :8080 (via Kong)"| RPS
+    RPC -.->|"WS :8080 (via Kong)"| RPS
 
-    style Kong fill:#0068B5,color:#fff
-    style MPS fill:#00649E,color:#fff
-    style RPS fill:#008080,color:#fff
-    style Router fill:#465A80,color:#fff
-    style PG fill:#3C643C,color:#fff
-    style Vault fill:#785028,color:#fff
-    style AMT fill:#B43232,color:#fff
-    style WebUI fill:#4682B4,color:#fff
+    %% DMT-owned components - Blue
+    style MPS fill:#1565C0,color:#fff
+    style RPS fill:#1976D2,color:#fff
+    style Router fill:#1E88E5,color:#fff
+    style WebUI fill:#2196F3,color:#fff
+    style RPC fill:#42A5F5,color:#fff
+
+    %% 3rd party / external - Gray
+    style Kong fill:#616161,color:#fff
+    style PG fill:#616161,color:#fff
+    style Vault fill:#616161,color:#fff
+    style Client fill:#616161,color:#fff
+    style AMT fill:#616161,color:#fff
+
+    %% Device context
+    style Device fill:#EEEEEE,color:#000
+    style Cloud fill:#ffffff,color:#000,stroke:#1565C0
+    style Core fill:#E3F2FD,color:#000
+    style Backing fill:#FAFAFA,color:#000
+    style External fill:#FAFAFA,color:#000
 ```
 
-### 1.2 Inter-Service Communication
+### 2.2 Inter-Service Communication
 
 | From | To | Protocol | Purpose |
 |------|----|----------|---------|
@@ -95,7 +190,7 @@ graph TB
 | **RPC (on device)** | RPS | WebSocket :8080 | Activation/deactivation/maintenance (**not authenticated**) |
 | **Web UI** | Kong | HTTPS :443 | All API calls and WebSocket relay |
 
-### 1.3 Database Layout
+### 2.3 Database Layout
 
 Two separate PostgreSQL databases share the same server:
 
@@ -106,9 +201,9 @@ Two separate PostgreSQL databases share the same server:
 
 ---
 
-## 2. Microservice Roles & Responsibilities
+## 3. Microservice Roles & Responsibilities
 
-### 2.1 RPS — Remote Provisioning Server
+### 3.1 RPS — Remote Provisioning Server
 
 **Purpose:** Activates (provisions) AMT devices and applies configuration profiles.
 
@@ -128,7 +223,7 @@ Two separate PostgreSQL databases share the same server:
 - **Adds the device to MPS** via `POST /api/v1/devices` (sends GUID, hostname, mpsusername, tags, tenantId, deviceInfo)
 - Checks tenant access on already-activated devices via `GET /api/v1/devices/{uuid}`
 
-### 2.2 MPS — Management Presence Server
+### 3.2 MPS — Management Presence Server
 
 **Purpose:** Maintains persistent connections to AMT devices and provides the management API.
 
@@ -147,11 +242,11 @@ Two separate PostgreSQL databases share the same server:
 | MPS Server | 4433 | AMT devices (CIRA over TLS) |
 | Web Server | 3000 | API clients, Web UI, MPS Router |
 
-### 2.3 MPS Router
+### 3.3 MPS Router
 
-**Purpose:** Routes API requests to the correct MPS instance in multi-instance deployments. See [Section 7](#7-mps-router-scaled-deployment--device-affinity) for the detailed scaling mechanism.
+**Purpose:** Routes API requests to the correct MPS instance in multi-instance deployments. See [Section 8](#8-mps-router-scaled-deployment--device-affinity) for the detailed scaling mechanism.
 
-### 2.4 Kong API Gateway
+### 3.4 Kong API Gateway
 
 **Purpose:** External HTTPS entry point with JWT authentication and route management.
 
@@ -167,9 +262,9 @@ Two separate PostgreSQL databases share the same server:
 
 ---
 
-## 3. How RPC Operates Internally on the Device
+## 4. How RPC Operates Internally on the Device
 
-### 3.1 Architecture on the Device
+### 4.1 Architecture on the Device
 
 RPC-Go is a command-line tool (or shared library) that runs on the managed device. It communicates with AMT firmware through the **Intel Management Engine Interface (MEI)** via the HECI driver.
 
@@ -212,7 +307,7 @@ graph TB
     style ME fill:#6c3483,color:#fff
 ```
 
-### 3.2 Hardware Interface Stack
+### 4.2 Hardware Interface Stack
 
 | Layer | Interface | Protocol | Purpose |
 |-------|-----------|----------|---------|
@@ -230,13 +325,13 @@ Three MEI client GUIDs are used:
 
 ---
 
-## 4. RPC-Go to RPS Communication
+## 5. RPC-Go to RPS Communication
 
-### 4.1 Connection & Authentication
+### 5.1 Connection & Authentication
 
 > **⚠️ Important: The RPC-Go to RPS WebSocket path is currently NOT authenticated.** RPC-Go connects to RPS over a plain WebSocket with no API key validation or mutual TLS. Security relies on network-level controls (e.g., Kong TLS termination, network segmentation).
 
-### 4.2 RPC-Go to RPS Message Flow
+### 5.2 RPC-Go to RPS Message Flow
 
 ```mermaid
 sequenceDiagram
@@ -272,7 +367,7 @@ sequenceDiagram
     RPC->>Kong: WebSocket Close
 ```
 
-### 4.3 WebSocket Message Methods
+### 5.3 WebSocket Message Methods
 
 | Method | Direction | Purpose |
 |--------|-----------|---------|
@@ -283,7 +378,7 @@ sequenceDiagram
 | `port_switch_ack` | RPC → RPS | Confirm port switch completed |
 | `connection_reset` | RPC → RPS | LMS connection died, RPS should re-establish state |
 
-### 4.4 RPC as Proxy vs Orchestrator
+### 5.4 RPC as Proxy vs Orchestrator
 
 | Mode | How It Works |
 |------|-------------|
@@ -292,9 +387,9 @@ sequenceDiagram
 
 ---
 
-## 5. Device Lifecycle: Activation to Remote Manageability
+## 6. Device Lifecycle: Activation to Remote Manageability
 
-### 5.1 Lifecycle Phases
+### 6.1 Lifecycle Phases
 
 ```mermaid
 stateDiagram-v2
@@ -314,7 +409,7 @@ stateDiagram-v2
     }
 ```
 
-### 5.2 Step-by-Step: What Happens Behind Each Phase
+### 6.2 Step-by-Step: What Happens Behind Each Phase
 
 #### Phase 1: Pre-Activation Setup
 
@@ -396,17 +491,17 @@ sequenceDiagram
 
 #### Phase 4: First CIRA Connection
 
-After RPC completes and CIRA is configured, AMT firmware **autonomously** initiates an outbound TLS connection to MPS (see Section 6).
+After RPC completes and CIRA is configured, AMT firmware **autonomously** initiates an outbound TLS connection to MPS (see Section 7).
 
 ---
 
-## 6. CIRA Connection: Establishment & Maintenance
+## 7. CIRA Connection: Establishment & Maintenance
 
-### 6.1 What is CIRA?
+### 7.1 What is CIRA?
 
 **CIRA (Client-Initiated Remote Access)** is an Intel AMT feature where the device's AMT firmware establishes an **outbound TLS connection** to a Management Presence Server. This eliminates the need for inbound firewall rules — the device "calls home" to the cloud.
 
-### 6.2 CIRA Configuration (Done During Activation)
+### 7.2 CIRA Configuration (Done During Activation)
 
 The CIRA state machine in RPS configures AMT firmware with these WSMAN calls (in order):
 
@@ -422,7 +517,7 @@ The CIRA state machine in RPS configures AMT firmware with these WSMAN calls (in
 | 8 | `AMT_EnvironmentDetectionSettingData.Put()` | Set detection domain (prevents CIRA on corporate LAN) |
 | 9 | `AMT_UserInitiatedConnectionService.RequestStateChange(32771)` | Enable all CIRA connection types |
 
-### 6.3 CIRA Connection Establishment
+### 7.3 CIRA Connection Establishment
 
 After configuration, AMT firmware handles the connection autonomously:
 
@@ -462,7 +557,7 @@ sequenceDiagram
     Note over AMT,MPS: Device Ready for Remote Management
 ```
 
-### 6.4 Connection Maintenance
+### 7.4 Connection Maintenance
 
 | Mechanism | Details |
 |-----------|---------|
@@ -474,13 +569,13 @@ sequenceDiagram
 
 ---
 
-## 7. MPS Router: Scaled Deployment & Device Affinity
+## 8. MPS Router: Scaled Deployment & Device Affinity
 
-### 7.1 The Problem
+### 8.1 The Problem
 
 In a scaled deployment, you run multiple MPS instances. Each AMT device connects via CIRA to **exactly one** MPS instance, and that connection is held **in-memory** as a `ConnectedDevice` object. When an API request arrives for a device, it must be routed to the specific MPS instance holding that device's CIRA connection.
 
-### 7.2 How Device-to-Instance Mapping Works
+### 8.2 How Device-to-Instance Mapping Works
 
 ```mermaid
 sequenceDiagram
@@ -503,7 +598,7 @@ sequenceDiagram
     Router-->>Client: 200 OK {powerstate: ...}
 ```
 
-### 7.3 Step-by-Step: How a Request Gets Routed
+### 8.3 Step-by-Step: How a Request Gets Routed
 
 **Step 1: Device connects to an MPS instance via CIRA**
 
@@ -548,7 +643,7 @@ When a device disconnects or an MPS instance shuts down:
 - SIGINT/SIGTERM handlers clean up all device records owned by that instance
 - Next CIRA reconnect from the device may land on a different MPS instance
 
-### 7.4 What Happens If an MPS Instance Goes Down?
+### 8.4 What Happens If an MPS Instance Goes Down?
 
 1. The `mpsInstance` field in the DB still points to the dead instance
 2. MPS Router queries DB, gets the dead instance name, and tries to connect — **connection fails**
@@ -558,9 +653,9 @@ When a device disconnects or an MPS instance shuts down:
 
 ---
 
-## 8. Command Execution: API Request to Device Action
+## 9. Command Execution: API Request to Device Action
 
-### 8.1 Where WSMAN XML Is Built
+### 9.1 Where WSMAN XML Is Built
 
 When an API request like "Power Off" arrives, the WSMAN XML message is constructed **inside MPS** using the `@device-management-toolkit/wsman-messages` library. Here's the exact code path:
 
@@ -613,7 +708,7 @@ AMT Firmware (port 16992 through CIRA tunnel)
 Response flows back: AMT → APF CHANNEL_DATA → CIRAHandler → DeviceAction → Express → Kong → Client
 ```
 
-### 8.2 Full Power Action Sequence
+### 9.2 Full Power Action Sequence
 
 ```mermaid
 sequenceDiagram
@@ -646,7 +741,7 @@ sequenceDiagram
     Kong-->>Client: 200 OK
 ```
 
-### 8.3 KVM/SOL/IDER Redirection Flow
+### 9.3 KVM/SOL/IDER Redirection Flow
 
 For interactive sessions, MPS uses WebSocket relay — no WSMAN involved, just raw byte streaming:
 
@@ -675,13 +770,13 @@ sequenceDiagram
 
 ---
 
-## 9. WSMAN Protocol Primer
+## 10. WSMAN Protocol Primer
 
-### 9.1 What is WSMAN?
+### 10.1 What is WSMAN?
 
 **WS-Management (WSMAN)** is a SOAP-based protocol used by Intel AMT for device management. Every management action (power control, feature toggle, certificate operation, etc.) is performed via WSMAN requests.
 
-### 9.2 Message Structure
+### 10.2 Message Structure
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -705,7 +800,7 @@ sequenceDiagram
 </s:Envelope>
 ```
 
-### 9.3 Transport
+### 10.3 Transport
 
 | Context | Transport |
 |---------|-----------|
@@ -713,7 +808,7 @@ sequenceDiagram
 | **RPC → AMT (local)** | HTTP POST to `localhost:16992/wsman` or `:16993/wsman` (TLS) |
 | **Authentication** | HTTP Digest authentication (username: `admin`, password: AMT admin password) |
 
-### 9.4 DMT WSMAN Libraries
+### 10.4 DMT WSMAN Libraries
 
 | Library | Language | Package | Used By | Scope |
 |---------|----------|---------|---------|-------|
@@ -729,7 +824,7 @@ this.ips = new IPS.Messages()  // IPS class messages
 
 These build the SOAP XML string, which is then wrapped in an HTTP POST request by `HttpHandler` and sent through the CIRA channel.
 
-### 9.5 Key WSMAN Classes
+### 10.5 Key WSMAN Classes
 
 | Class | Namespace | Purpose |
 |-------|-----------|---------|
@@ -745,15 +840,15 @@ These build the SOAP XML string, which is then wrapped in an HTTP POST request b
 
 ---
 
-## 10. APF Protocol Overview
+## 11. APF Protocol Overview
 
-### 10.1 What is APF?
+### 11.1 What is APF?
 
 **APF (AMT Port Forwarding Protocol)** is the multiplexing protocol used inside the CIRA TLS tunnel. Based on SSH's channel architecture, it allows multiple logical channels over a single TCP connection.
 
 Reference: [Intel AMT Port Forwarding Protocol Reference Manual](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/HTMLDocuments/MPSDocuments/Intel%20AMT%20Port%20Forwarding%20Protocol%20Reference%20Manual.pdf)
 
-### 10.2 APF Message Types
+### 11.2 APF Message Types
 
 | Code | Name | Direction | Purpose |
 |------|------|-----------|---------|
@@ -767,7 +862,7 @@ Reference: [Intel AMT Port Forwarding Protocol Reference Manual](https://softwar
 | 97 | `CHANNEL_CLOSE` | Both | Close channel |
 | 208/209 | `KEEPALIVE_REQUEST/REPLY` | Both | Connection heartbeat |
 
-### 10.3 Channel Multiplexing
+### 11.3 Channel Multiplexing
 
 Multiple AMT services are accessed through different channels on the same CIRA connection:
 
@@ -796,15 +891,15 @@ graph LR
 
 ---
 
-## 11. E2E TLS Activation (AMT 19+)
+## 12. E2E TLS Activation (AMT 19+)
 
-### 11.1 Overview
+### 12.1 Overview
 
 AMT 19+ devices enforce TLS on port 16993 — there is no plaintext 16992 endpoint. The activation uses a multi-phase approach: **CCM first** (over a TLS tunnel), then **TLS certificate provisioning**, and finally **ACM upgrade** (over a new TLS tunnel with the provisioned cert).
 
 RPC-Go supports end-to-end TLS where RPS performs the actual TLS handshake directly with AMT firmware, and RPC-Go acts as a **transparent byte relay** — it doesn't do any TLS processing.
 
-### 11.2 E2E TLS Architecture
+### 12.2 E2E TLS Architecture
 
 ```mermaid
 graph LR
@@ -836,7 +931,7 @@ graph LR
 
 > **Key insight:** Kong, rpc-go, and LMS forward payload bytes but **cannot decrypt** the WSMAN HTTP/XML content. The TLS tunnel is truly end-to-end between RPS and AMT.
 
-### 11.3 Complete E2E TLS Activation Sequence (AMT 19+ ACM)
+### 12.3 Complete E2E TLS Activation Sequence (AMT 19+ ACM)
 
 ```mermaid
 sequenceDiagram
@@ -1035,7 +1130,7 @@ sequenceDiagram
     AMT-->>RPS: ACM activation WSMAN responses over TLS
 ```
 
-### 11.4 TLS Provisioning Decision Tree
+### 12.4 TLS Provisioning Decision Tree
 
 This flowchart shows how RPS decides the TLS path based on device state and AMT version:
 
@@ -1117,7 +1212,7 @@ flowchart TD
     class Reuse query
 ```
 
-### 11.5 Key E2E TLS Concepts
+### 12.5 Key E2E TLS Concepts
 
 | Concept | Details |
 |---------|---------|
@@ -1132,9 +1227,9 @@ flowchart TD
 
 ---
 
-## 12. Data Storage: Vault vs Database
+## 13. Data Storage: Vault vs Database
 
-### 12.1 What Goes Where
+### 13.1 What Goes Where
 
 | Data Type | Storage | Path / Table | Why |
 |-----------|---------|-------------|-----|
@@ -1154,7 +1249,7 @@ flowchart TD
 | **Wireless configs** | PostgreSQL (rpsdb) | `wirelessconfigs` table | SSID, auth method, encryption |
 | **802.1x configs** | PostgreSQL (rpsdb) | `ieee8021xconfigs` table | EAP type, CA cert references |
 
-### 12.2 Design Principle
+### 13.2 Design Principle
 
 **Secrets (passwords, private keys, certificates with keys) go to Vault. Everything else goes to PostgreSQL.**
 
@@ -1166,9 +1261,9 @@ This separation ensures:
 
 ---
 
-## 13. Sample Web UI: Production Readiness Assessment
+## 14. Sample Web UI: Production Readiness Assessment
 
-### 13.1 Component Intended Usage
+### 14.1 Component Intended Usage
 
 | Component | Purpose | Production Intent |
 |-----------|---------|-------------------|
@@ -1176,7 +1271,7 @@ This separation ensures:
 | **ui-toolkit-angular** / **ui-toolkit-react** | Reusable KVM/SOL/IDER components | **Designed for embedding in production applications** |
 | **MPS/RPS REST APIs** | Core management services | **Production-ready backend** |
 
-### 13.2 What Would Be Needed for Production
+### 14.2 What Would Be Needed for Production
 
 | Area | Current State | Production Requirement |
 |------|--------------|----------------------|
@@ -1188,7 +1283,7 @@ This separation ensures:
 | **Error Handling** | Developer-oriented error messages | User-friendly error handling and recovery flows |
 | **Accessibility** | Partial (Material UI defaults) | Full WCAG 2.1 compliance |
 
-### 13.3 Recommended Approach for Production
+### 14.3 Recommended Approach for Production
 
 **Best practice: Build a custom console using the DMT APIs and ui-toolkit components as building blocks.**
 
@@ -1214,9 +1309,9 @@ graph TB
 
 ---
 
-## 14. Security Architecture
+## 15. Security Architecture
 
-### 14.1 Authentication Layers
+### 15.1 Authentication Layers
 
 | Layer | Mechanism | Details |
 |-------|-----------|---------|
@@ -1228,7 +1323,7 @@ graph TB
 | **Services → Vault** | Vault Token | Dev token for development, AppRole/Kubernetes auth for production |
 | **Services → PostgreSQL** | Username/Password | Via connection string |
 
-### 14.2 TLS Certificate Chains
+### 15.2 TLS Certificate Chains
 
 ```mermaid
 graph TB
@@ -1259,9 +1354,9 @@ graph TB
 
 ---
 
-## 15. Appendix: Port & Protocol Reference
+## 16. Appendix: Port & Protocol Reference
 
-### 15.1 Cloud Services
+### 16.1 Cloud Services
 
 | Service | Port | Protocol | Direction | Purpose |
 |---------|------|----------|-----------|---------|
@@ -1275,7 +1370,7 @@ graph TB
 | Vault | 8200 | HTTP | Internal | Secrets management |
 | Web UI | 80 | HTTP | Internal (via Kong) | Management console |
 
-### 15.2 AMT Device Ports (tunneled through CIRA or accessed locally)
+### 16.2 AMT Device Ports (tunneled through CIRA or accessed locally)
 
 | Port | Protocol | Service | Used By |
 |------|----------|---------|---------|
