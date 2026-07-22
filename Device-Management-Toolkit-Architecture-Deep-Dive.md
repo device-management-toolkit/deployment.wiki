@@ -2,8 +2,6 @@
 
 A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
 
----
-
 ## Table of Contents
 
 1. [System Overview & Deployment Architecture](#1-system-overview--deployment-architecture)
@@ -21,8 +19,6 @@ A comprehensive technical guide covering microservice deployment, device lifecyc
 13. [Sample Web UI: Production Readiness Assessment](#13-sample-web-ui-production-readiness-assessment)
 14. [Security Architecture](#14-security-architecture)
 15. [Appendix: Port & Protocol Reference](#15-appendix-port--protocol-reference)
-
----
 
 ## 1. System Overview & Deployment Architecture
 
