@@ -174,20 +174,77 @@ graph TB
 
 ### 2.2 Inter-Service Communication
 
-| From | To | Protocol | Purpose |
-|------|----|----------|---------|
-| **Kong** | MPS Router | HTTP :8003 | Route API requests to correct MPS instance |
-| **Kong** | MPS | HTTP :3000 | Auth endpoint, WebSocket relay |
-| **Kong** | RPS | HTTP :8081 | Config/profile management API |
-| **MPS Router** | MPS | HTTP :3000 | Forward device-specific requests |
-| **RPS** | MPS | HTTP :3000 | Register device after activation (`POST /api/v1/devices`) |
-| **RPS** | Vault | HTTP :8200 | Read/write provisioning certs, device passwords |
-| **RPS** | PostgreSQL | TCP :5432 | Profiles, CIRA configs, domains |
-| **MPS** | Vault | HTTP :8200 | Device MPS passwords, AMT credentials |
-| **MPS** | PostgreSQL | TCP :5432 | Device inventory, connection state |
-| **AMT Devices** | MPS | TLS :4433 | Persistent CIRA connections |
-| **RPC (on device)** | RPS | WebSocket :8080 | Activation/deactivation/maintenance (**not authenticated**) |
-| **Web UI** | Kong | HTTPS :443 | All API calls and WebSocket relay |
+```mermaid
+graph LR
+    Client[Client / Browser] -->|":443 HTTPS"| Kong
+    RPC[RPC-Go] -.->|":443 WSS /activate"| Kong
+    AMT[Intel AMT] ==>|":4433 TLS (CIRA)"| Kong
+
+    Kong -->|":8003 HTTP"| Router[MPS Router]
+    Kong -->|":3000 HTTP"| MPS
+    Kong -->|":8081 HTTP"| RPS
+    Kong -->|":80 HTTP"| WebUI[Sample Web UI]
+    Kong ==>|":4433 TCP passthrough"| MPS
+    Router -->|":3000 HTTP"| MPS
+    RPS -->|":3000 HTTP"| MPS
+    MPS --> PG[PostgreSQL :5432]
+    RPS --> PG
+    MPS --> Vault[Vault :8200]
+    RPS --> Vault
+
+    style MPS fill:#1565C0,color:#fff
+    style RPS fill:#1976D2,color:#fff
+    style Router fill:#1E88E5,color:#fff
+    style WebUI fill:#2196F3,color:#fff
+    style RPC fill:#42A5F5,color:#fff
+    style Kong fill:#616161,color:#fff
+    style PG fill:#616161,color:#fff
+    style Vault fill:#616161,color:#fff
+    style Client fill:#616161,color:#fff
+    style AMT fill:#616161,color:#fff
+```
+
+#### External → Cloud
+
+| Port | Protocol | From | To | Purpose |
+|------|----------|------|----|---------|
+| **443** | HTTPS | Client / Browser | Kong | All API calls, WebSocket relay, UI |
+| **443** | WSS | RPC-Go (OS) | Kong → RPS :8080 | Activation/deactivation via `/activate`, `/deactivate` routes (**not authenticated**) |
+| **4433** | TLS + APF | Intel AMT (firmware) | Kong → MPS | Persistent CIRA connection — Kong opens :4433 and forwards TCP to MPS |
+
+#### API Gateway → Services
+
+| Port | Protocol | From | To | Purpose |
+|------|----------|------|----|---------|
+| **4433** | TCP passthrough | Kong | MPS | Forward CIRA TLS connections as-is to MPS |
+| **8003** | HTTP | Kong | MPS Router | Route device-specific API requests to correct MPS instance |
+| **3000** | HTTP | Kong | MPS | Auth endpoints (`/mps/login`), WebSocket relay (`/mps/ws/*`) |
+| **8081** | HTTP | Kong | RPS | Profile/config management API (`/rps/*`) |
+| **8080** | HTTP/WS | Kong | RPS | Activation/deactivation WebSocket — routed from `/activate`, `/deactivate` on :443 |
+| **80** | HTTP | Kong | Sample Web UI | Serve Angular SPA |
+
+#### Service ↔ Service
+
+| Port | Protocol | From | To | Purpose |
+|------|----------|------|----|---------|
+| **3000** | HTTP | MPS Router | MPS | Forward device-affinity routed requests |
+| **3000** | HTTP | RPS | MPS | Register device after activation (`POST /api/v1/devices`) |
+
+#### Services → Backing Stores
+
+| Port | Protocol | From | To | Purpose |
+|------|----------|------|----|---------|
+| **5432** | TCP | MPS | PostgreSQL | Device inventory, connection state (`mpsdb`) |
+| **5432** | TCP | RPS | PostgreSQL | Profiles, CIRA configs, domains (`rpsdb`) |
+| **8200** | HTTP | MPS | Vault | Device MPS passwords, AMT credentials |
+| **8200** | HTTP | RPS | Vault | Provisioning certs, device passwords |
+
+#### Device (On-Box)
+
+| Port | Protocol | From | To | Purpose |
+|------|----------|------|----|---------|
+| **16992/16993** | APF (LMS) | RPC-Go (OS) | Intel AMT (firmware) | Local MEI communication on the client machine |
+
 
 ### 2.3 Database Layout
 
