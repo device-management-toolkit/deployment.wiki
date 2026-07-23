@@ -1,8 +1,4 @@
-# Device Management Toolkit (DMT) — Architecture Deep Dive
-
-> A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
-
----
+A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
 
 ## Table of Contents
 
@@ -23,7 +19,6 @@
 15. [Security Architecture](#15-security-architecture)
 16. [Appendix: Port & Protocol Reference](#16-appendix-port--protocol-reference)
 
----
 
 ## 1. Deployment Models & Component Overview
 
@@ -430,9 +425,9 @@ graph TB
     HECI --> AMT
 
     %% Styling
-    style RPC fill:#1a5276,color:#fff
-    style ME fill:#6c3483,color:#fff
-    style Cloud fill:#0d47a1,color:#fff
+    style RPC fill:#FAFAF0,color:#000
+    style ME fill:#616161,color:#fff
+    style Cloud fill:#FAFAF0,color:#000
     style LMS fill:#616161,color:#fff
 ```
 
