@@ -13,15 +13,14 @@
 5. [RPC-Go to RPS Communication](#5-rpc-go-to-rps-communication)
 6. [Device Lifecycle: Activation to Remote Manageability](#6-device-lifecycle-activation-to-remote-manageability)
 7. [CIRA Connection: Establishment & Maintenance](#7-cira-connection-establishment--maintenance)
-8. [MPS Router: Scaled Deployment & Device Affinity](#8-mps-router-scaled-deployment--device-affinity)
+8. [MPS Router: Scaled Deployment & Connection Routing](#8-mps-router-scaled-deployment--connection-routing)
 9. [Command Execution: API Request to Device Action](#9-command-execution-api-request-to-device-action)
 10. [WSMAN Protocol Primer](#10-wsman-protocol-primer)
 11. [APF Protocol Overview](#11-apf-protocol-overview)
-12. [E2E TLS Activation (AMT 19+)](#12-e2e-tls-activation-amt-19)
-13. [Data Storage: Vault vs Database](#13-data-storage-vault-vs-database)
-14. [Sample Web UI: Production Readiness Assessment](#14-sample-web-ui-production-readiness-assessment)
-15. [Security Architecture](#15-security-architecture)
-16. [Appendix: Port & Protocol Reference](#16-appendix-port--protocol-reference)
+12. [Data Storage: Vault vs Database](#12-data-storage-vault-vs-database)
+13. [Production Integration Guide](#13-production-integration-guide)
+14. [Security Architecture](#14-security-architecture)
+15. [Appendix: Port & Protocol Reference](#15-appendix-port--protocol-reference)
 
 ---
 
@@ -327,7 +326,7 @@ Two separate PostgreSQL databases share the same server:
 | **REST API** | Power control, feature management, certificates, audit/event logs, hardware info |
 | **WebSocket Relay** | Bridges browser WebSocket connections to AMT redirection channels (KVM/SOL/IDER) |
 | **Device Inventory** | Tracks connection status, last seen timestamps, device metadata in PostgreSQL |
-| **Multi-Instance** | Supports horizontal scaling via MPS Router for device affinity |
+| **Multi-Instance** | Supports horizontal scaling via MPS Router for connection routing |
 
 **Two servers in one process:**
 
@@ -360,46 +359,88 @@ Two separate PostgreSQL databases share the same server:
 
 ### 4.1 Architecture on the Device
 
-RPC-Go is a command-line tool (or shared library) that runs on the managed device. It communicates with AMT firmware through the **Intel Management Engine Interface (MEI)** via the HECI driver.
+RPC-Go is a command-line tool (or shared library) that runs on the managed device. In **remote mode**, it acts as a transparent byte bridge — one WSS connection to the cloud, one TCP connection to AMT via LMS. It decodes base64 payloads from JSON messages and forwards the raw bytes to LMS. In **local mode**, it constructs WSMAN messages itself using `go-wsman-messages` and sends them to AMT via the same LMS or LME paths.
 
 ```mermaid
 graph TB
-    subgraph OS["Managed Device (OS)"]
+    subgraph Cloud["Cloud"]
+        Kong["Kong :443"]
+        RPS["RPS :8080"]
+    end
+
+    subgraph Device["Managed Device (OS)"]
         subgraph RPC["RPC-Go Process"]
-            CLI["CLI Parser<br/>(cobra-like)"]
+            CLI["CLI Parser<br/>(cobra)"]
             Exec["Command Executor<br/>activate / deactivate /<br/>configure / maintenance / amtinfo"]
-            Local["Local Mode<br/>(WSMAN direct via<br/>go-wsman-messages)"]
-            Remote["Remote Mode<br/>(WebSocket to RPS)"]
-            LM["Local Management"]
-            LMS_RPC["LMS (TCP)<br/>:16992/:16993<br/>(preferred)"]
-            LME_RPC["LME (MEI)<br/>Direct APF<br/>(fallback)"]
+
+            subgraph RemoteMode["Remote Mode (-u wss://...)"]
+                WS["WebSocket Client<br/>(gorilla/websocket)"]
+                Decode["Decode base64 payload<br/>to raw bytes"]
+            end
+
+            subgraph LocalMode["Local Mode (-local)"]
+                WSMANLib["go-wsman-messages<br/>(HTTP/SOAP client,<br/>constructs WSMAN XML)"]
+            end
+
+            subgraph LMLayer["Local Management Interface"]
+                LMS_Conn["LMS Connection<br/>(TCP socket to LMS daemon)<br/>preferred"]
+                LME_Conn["LME Connection<br/>(APF over MEI)<br/>fallback when LMS not running"]
+            end
+
+            PTHI_Cmd["PTHI Commands<br/>(binary: UUID, version,<br/>cert hashes, control mode)"]
         end
 
-        HECI["HECI Driver (kernel)"]
+        LMS["Intel LMS Daemon<br/>(separate system service)<br/>TCP listener on localhost"]
+        HECI["HECI / MEI Driver<br/>(kernel)"]
     end
 
-    subgraph ME["Intel Management Engine"]
-        PTHI["PTHI<br/>Binary commands"]
-        LME_ME["LME<br/>APF protocol"]
-        FW["AMT Firmware<br/>WSMAN :16992/:16993<br/>KVM :16994 · SOL :16995 · IDER :16996"]
+    subgraph ME["Intel Management Engine (Hardware)"]
+        AMT["Intel AMT Firmware<br/>:16992 · :16993 (WSMAN)<br/>:16994 (KVM) · :16995 (SOL) · :16996 (IDER)"]
     end
 
+    %% Cloud connections
+    WS <-->|"JSON over WSS"| Kong
+    Kong <-->|"JSON over WS"| RPS
+
+    %% CLI flow
     CLI --> Exec
-    Exec --> Local
-    Exec --> Remote
-    Local --> LM
-    Remote --> LM
-    LM --> LMS_RPC
-    LM --> LME_RPC
-    LMS_RPC --> HECI
-    LME_RPC --> HECI
-    HECI --> PTHI
-    HECI --> LME_ME
-    HECI --> FW
+    Exec --> RemoteMode
+    Exec --> LocalMode
+    Exec --> PTHI_Cmd
 
+    %% Remote mode: decode then forward
+    WS -->|"base64 payload<br/>from JSON"| Decode
+    Decode -->|"raw bytes"| LMLayer
+
+    %% Local mode: WSMAN HTTP to LMS or LME
+    WSMANLib -->|"HTTP POST<br/>/wsman"| LMLayer
+
+    %% LM connections
+    LMS_Conn -->|"TCP"| LMS
+    LME_Conn -->|"APF bytes"| HECI
+
+    %% PTHI (common to both modes, direct to driver)
+    PTHI_Cmd -->|"IOCTL"| HECI
+
+    %% LMS daemon to ME
+    LMS --> HECI
+
+    %% ME
+    HECI --> AMT
+
+    %% Styling
     style RPC fill:#1a5276,color:#fff
     style ME fill:#6c3483,color:#fff
+    style Cloud fill:#0d47a1,color:#fff
+    style LMS fill:#616161,color:#fff
 ```
+
+**Key points:**
+- In **remote mode**, rpc-go maintains two simultaneous connections: WSS to cloud (left) and TCP to LMS (right). It decodes base64 from JSON messages and forwards raw bytes to LMS, and base64-encodes LMS responses back into JSON for the cloud.
+- In **local mode**, rpc-go constructs WSMAN HTTP/SOAP messages using `go-wsman-messages` and sends them to LMS over HTTP, or directly via LME/MEI if LMS isn't running.
+- **PTHI commands** are common to both modes — used at startup to gather device info (UUID, version, cert hashes, control mode). They call the HECI/MEI driver directly.
+- **LMS** (Intel Local Management Service) is a separate OS daemon — not part of rpc-go. It provides the TCP socket interface on localhost that proxies into AMT firmware.
+- **LME** (via MEI) is the fallback path when LMS is not installed or not running. RPC-Go speaks APF protocol directly over the HECI driver.
 
 ### 4.2 Hardware Interface Stack
 
@@ -440,117 +481,381 @@ RPC-Go → WSS :443 → Kong (TLS termination) → WS :8080 → RPS
 
 > **Note for ISVs:** The reference deployment uses `-n` because Kong ships with a self-signed certificate. In production, replace Kong's certificate with your own CA-signed certificate and remove the `-n` flag. See Kong documentation for configuring custom certificates.
 
-### 5.2 ACM Activation with E2E TLS (`--tls-tunnel`)
+### 5.2 ACM Activation with E2E TLS (AMT 11–18, `--tls-tunnel`)
 
-For ACM (Admin Control Mode) activation on AMT 11–18, the flow is multi-phase. The device cannot be activated directly to ACM over plaintext — it must first be activated to CCM, then TLS certificates are provisioned, and only then can the session switch to an encrypted channel for ACM elevation.
+The entire ACM activation is a single `/activate` WebSocket session. The device cannot be activated directly to ACM — it must first be activated to CCM, then TLS certificates are added to AMT (which enables TLS and makes AMT listen on :16993), then rpc-go switches to port 16993 for E2E TLS communication, and finally ACM elevation occurs over the encrypted channel.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant RPC as RPC-Go
-    participant Kong as Kong :443
-    participant RPS as RPS :8080
-    participant AMT as AMT (LMS)
 
-    Note over RPC,AMT: Phase 1 — CCM Activation (plaintext :16992)
+    box Client Machine
+        participant AMT as AMT<br/>LMS :16992
+        participant RPC as RPC-Go<br/>Byte-forwarding proxy
+    end
 
-    RPC->>Kong: WSS /activate (with --tls-tunnel)
-    Kong->>RPS: WS forward
+    box Cloud
+        participant Kong as Kong<br/>API Gateway :443
+        participant RPS as RPS<br/>:8080
+    end
 
-    RPC->>RPS: JSON {method:"activation", payload:{..., tlsTunnel:true}}
+    Note over RPC,Kong: RPC-Go to Kong is JSON over WSS
+    Note over Kong,RPS: Kong to RPS is JSON (WSS terminated at Kong)
+    Note over AMT,RPC: RPC-Go to AMT is non-TLS (via LMS on port 16992)
+
+    RPC->>Kong: JSON activate message over WSS (with --tls-tunnel)
+    Kong->>RPS: Forward JSON activate message
+
+    Note left of RPS: method=activate
+    Note left of RPS: payload.tlsTunnel=true
+    Note left of RPS: payload.profile=acm
+
     RPS->>RPS: Resolve ACM profile, start XState machine
 
-    loop WSMAN over plaintext LMS :16992
-        RPS->>RPC: {method:"wsman", payload: base64(WSMAN)}
-        RPC->>AMT: Forward to LMS :16992
+    Note over AMT,RPS: Phase 1 — CCM Activation (non-TLS :16992)
+
+    loop WSMAN round-trips over non-TLS LMS :16992
+        RPS->>Kong: JSON {method:"wsman", payload: base64(WSMAN)}
+        Kong->>RPC: Forward JSON over WSS
+        RPC->>AMT: Decode base64, forward to LMS :16992
         AMT-->>RPC: WSMAN response
-        RPC-->>RPS: {method:"response", payload: base64(response)}
+        RPC-->>Kong: JSON {method:"response", payload: base64(response)} over WSS
+        Kong-->>RPS: Forward JSON
     end
 
     Note over RPS: CCM activation complete
 
-    Note over RPC,AMT: Phase 2 — Add TLS Certs to AMT
+    Note over AMT,RPS: Phase 2 — Add TLS Certs to AMT (still over non-TLS :16992)
 
-    loop Add TLS certificates via WSMAN
-        RPS->>RPC: {method:"wsman", payload: base64(AddCert WSMAN)}
-        RPC->>AMT: Forward to LMS :16992
+    loop Add TLS certificates and enable TLS via WSMAN
+        RPS->>Kong: JSON {method:"wsman", payload: base64(TLS cert WSMAN)}
+        Kong->>RPC: Forward JSON over WSS
+        RPC->>AMT: Decode base64, forward to LMS :16992
         AMT-->>RPC: WSMAN response
-        RPC-->>RPS: {method:"response", payload: base64(response)}
+        RPC-->>Kong: JSON {method:"response", payload: base64(response)} over WSS
+        Kong-->>RPS: Forward JSON
     end
 
-    Note over RPC,AMT: Phase 3 — Port Switch to TLS (:16993)
+    Note over AMT: TLS configured. AMT now listens on :16993.
 
-    RPS->>RPC: {method:"port_switch", payload:"16993"}
+    Note over AMT,RPS: Phase 3 — Port Switch (rpc-go switches to :16993)
+
+    RPS->>Kong: JSON {method:"port_switch", payload:{port:"16993"}}
+    Kong->>RPC: Forward JSON over WSS
     RPC->>RPC: Reconnect LMS to port 16993
-    RPC-->>RPS: {method:"port_switch_ack"}
+    RPC-->>Kong: JSON {method:"port_switch_ack"} over WSS
+    Kong-->>RPS: Forward JSON
 
-    Note over RPC,AMT: Phase 4 — E2E TLS Handshake
+    Note over AMT,RPS: Phase 4 — E2E TLS Handshake + ACM Activation
 
-    RPS->>RPC: {method:"tls_data", payload: base64(TLS ClientHello)}
-    RPC->>AMT: Forward TLS bytes to LMS :16993
+    RPS->>Kong: JSON {method:"tls_data", payload: base64(TLS ClientHello)}
+    Kong->>RPC: Forward JSON over WSS
+    RPC->>AMT: Decode base64, forward TLS bytes to LMS :16993
     AMT-->>RPC: TLS ServerHello + handshake
-    RPC-->>RPS: {method:"tls_data", payload: base64(TLS response)}
+    RPC-->>Kong: JSON {method:"tls_data", payload: base64(TLS response)} over WSS
+    Kong-->>RPS: Forward JSON
 
-    Note over RPS,AMT: TLS session established end-to-end
+    Note over AMT,RPS: E2E TLS tunnel established (RPS ↔ AMT)
 
-    Note over RPC,AMT: Phase 5 — ACM Activation (over E2E TLS)
-
-    loop WSMAN over encrypted TLS tunnel
-        RPS->>RPC: {method:"tls_data", payload: base64(encrypted WSMAN)}
-        RPC->>AMT: Forward encrypted bytes
+    loop ACM activation WSMAN over E2E TLS
+        RPS->>Kong: JSON {method:"tls_data", payload: base64(encrypted WSMAN)}
+        Kong->>RPC: Forward JSON over WSS
+        RPC->>AMT: Decode base64, forward encrypted bytes to LMS :16993
         AMT-->>RPC: Encrypted WSMAN response
-        RPC-->>RPS: {method:"tls_data", payload: base64(response)}
+        RPC-->>Kong: JSON {method:"tls_data", payload: base64(response)} over WSS
+        Kong-->>RPS: Forward JSON
     end
 
     Note over RPS: ACM activation complete
-
-    RPS->>RPC: {method:"success"}
-    RPC->>Kong: WebSocket Close
 ```
 
 **AMT version behavior:**
 
 | AMT Version | `--tls-tunnel` Flag | Behavior |
 |-------------|---------------------|----------|
-| **11–18** | Not provided | All WSMAN over plaintext LMS :16992. CCM-only activation. |
-| **11–18** | Provided | CCM first → add TLS certs → port switch → E2E TLS → ACM activation |
-| **19+** | Not needed | AMT enforces TLS for local connections — TLS tunnel is used automatically regardless of flag |
+| **11–18** | Not provided | All WSMAN over non-TLS LMS :16992. CCM-only activation. |
+| **11–18** | Provided | CCM over :16992 → add TLS certs over :16992 → port switch to :16993 → E2E TLS → ACM |
+| **19+** | Not needed | AMT enforces TLS — TLS tunnel is used automatically regardless of flag |
 
 > **Deprecation notice:** With RPC-Go v3 (planned before end of 2025), `--tls-tunnel` will be enabled by default and non-TLS local connections will be deprecated.
 
-### 5.3 Basic Activation Flow (CCM, no TLS tunnel)
+### 5.3 ACM Activation with E2E TLS (AMT 19+)
+
+AMT 19+ devices enforce TLS on port 16993 — there is no non-TLS 16992 endpoint. The activation uses a multi-phase approach: **CCM first** (over a TLS tunnel), then **TLS certificate provisioning**, and finally **ACM upgrade** (over a new TLS tunnel with the provisioned cert).
+
+RPC-Go supports end-to-end TLS where RPS performs the actual TLS handshake directly with AMT firmware, and RPC-Go acts as a **transparent byte relay** — it doesn't do any TLS processing.
+
+#### E2E TLS Architecture
+
+```mermaid
+graph RL
+    subgraph Cloud
+        RPS["RPS Service<br/>tls.TLSSocket<br/>(encrypt/decrypt)"]
+        Kong["Kong<br/>WSS TLS termination"]
+    end
+
+    subgraph Device["Client Machine"]
+        AMT["Intel AMT 19<br/>TLS server :16993"]
+        LMS["LMS<br/>Local AMT interface"]
+        RPC["rpc-go<br/>WebSocket client<br/>Byte-forwarding proxy<br/>(no TLS processing)"]
+    end
+
+    RPS -->|"JSON tls_data<br/>over WS"| Kong
+    Kong -->|"JSON tls_data<br/>over WSS"| RPC
+    RPC -->|"Decode base64<br/>raw TLS bytes"| LMS
+    LMS -->|"Forward to<br/>port 16993"| AMT
+
+    AMT -->|"TLS bytes"| LMS
+    LMS -->|"Raw bytes"| RPC
+    RPC -->|"base64 encode<br/>JSON tls_data"| Kong
+    Kong -->|"Forward WS"| RPS
+
+    style RPS fill:#0068B5,color:#fff
+    style AMT fill:#6c3483,color:#fff
+    style RPC fill:#B43232,color:#fff
+```
+
+> **Key insight:** Kong, rpc-go, and LMS forward payload bytes but **cannot decrypt** the WSMAN HTTP/XML content. The TLS tunnel is truly end-to-end between RPS and AMT.
+
+#### Complete Activation Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+
+    box Client Machine
+        participant AMT as Intel AMT 19<br/>TLS server
+        participant LMS as LMS<br/>Local AMT interface
+        participant RPC as rpc-go<br/>WebSocket client<br/>Byte-forwarding proxy
+    end
+
+    box Cloud
+        participant Kong as API Gateway<br/>Kong<br/>WSS TLS termination
+        participant RPS as RPS Service<br/>TLS client
+        participant Vault as Vault<br/>Secrets and Certs
+        participant DB as DB<br/>Non-secret config
+    end
+
+    Note over AMT,RPC: AMT, LMS, and rpc-go are on the client machine.
+    Note over Kong,DB: Kong, RPS, Vault, and DB are running in the cloud.
+    Note over AMT,LMS: AMT 19 local TLS path uses 16993 only. 16992 is not used in this flow.
+    Note over RPC,RPS: All tunnel traffic uses JSON tls_data messages. The payload field carries base64 encoded TLS bytes.
+
+    RPC->>Kong: Open WSS connection
+    Note left of Kong: Kong presents WebSocket TLS cert
+    Kong-->>RPC: Complete WSS TLS handshake
+
+    Kong->>RPS: Forward WebSocket connection to RPS
+    Note left of Kong: Kong terminates WSS TLS and forwards WS traffic to RPS
+
+    RPC->>Kong: JSON activate message over WSS
+    Kong->>RPS: Forward JSON activate message over WS
+
+    Note right of RPS: method=activate
+    Note right of RPS: protocolVersion=4.0.0
+    Note right of RPS: payload.ver=19.0.5
+    Note right of RPS: payload.uuid=device uuid
+    Note right of RPS: payload.tlsEnforced=true
+    Note right of RPS: payload.profile=acm
+
+    RPS->>DB: Read AMT profile and CIRA config
+    DB-->>RPS: Profile, TLS mode, non-secret config
+
+    RPS->>Vault: Read AMT and MEBx password
+    Vault-->>RPS: Secrets
+
+    RPS->>RPS: tlsEnforced=true. Enable TLS tunnel mode.
+
+    Note over AMT,RPS: Phase 1: Pre-activation TLS validation uses Intel ODCA trust only.
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS ClientHello bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS ClientHello bytes
+
+    RPC->>LMS: Decode base64 payload and forward raw TLS bytes
+    LMS->>AMT: Forward TLS bytes to 16993
+
+    AMT-->>LMS: TLS ServerHello and AMT ODCA cert chain
+    LMS-->>RPC: Forward TLS bytes
+    RPC-->>Kong: JSON tls_data over WSS. payload=base64 TLS response bytes
+    Kong-->>RPS: JSON tls_data over WS. payload=base64 TLS response bytes
+
+    RPS->>RPS: Capture and parse AMT cert chain from TLS handshake
+
+    RPS->>RPS: Validate ODCA chain
+    Note right of RPS: 1. Ensure peer certificate chain exists
+    Note right of RPS: 2. Check validity period for every cert in chain
+    Note right of RPS: 3. Verify each cert is signed by the next cert in chain
+    Note right of RPS: 4. Load trusted Intel ODCA root certificates
+    Note right of RPS: 5. Verify top cert fingerprint matches trusted ODCA root
+    Note right of RPS: 6. Or verify top cert is signed by trusted ODCA root
+    Note right of RPS: 7. Skip EKU validation intentionally
+
+    Note over RPS: CRL and revocation checking are not implemented.
+
+    RPS->>RPS: Complete TLS handshake. TLS tunnel established.
+
+    Note over AMT,RPS: WSMAN HTTP/XML is encrypted inside RPS to AMT TLS.
+    Note over LMS,Kong: Kong, rpc-go, and LMS forward payload bytes but cannot decrypt HTTPS/XML.
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 encrypted WSMAN TLS bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 encrypted WSMAN TLS bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes to 16993
+    AMT-->>LMS: HTTP 401 challenge inside encrypted TLS
+    LMS-->>RPC: Forward encrypted TLS response bytes
+    RPC-->>Kong: JSON tls_data over WSS. payload=base64 encrypted TLS response bytes
+    Kong-->>RPS: JSON tls_data over WS. payload=base64 encrypted TLS response bytes
+
+    RPS->>RPS: Close and reset tunnel after 401
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 new TLS tunnel bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 new TLS tunnel bytes
+    RPC->>LMS: Decode base64 payload and forward TLS bytes
+    LMS->>AMT: Forward TLS bytes to 16993
+    AMT-->>RPS: TLS established again through Kong, rpc-go, and LMS
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN digest auth bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN digest auth bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: AMT_GeneralSettings response over TLS
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN Setup bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN Setup bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: SetupResponse ReturnValue=0
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN CommitChanges bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN CommitChanges bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: CommitChangesResponse ReturnValue=0
+
+    Note over AMT,RPS: Device is now activated in CCM.
+
+    Note over AMT,RPS: Phase 2: TLS cert provisioning (over E2E TLS)
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS handshake bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS handshake bytes
+    RPC->>LMS: Decode base64 payload and forward TLS bytes
+    LMS->>AMT: Forward TLS bytes to 16993
+    AMT-->>RPS: TLS handshake using temporary self-signed AMT cert
+
+    RPS->>RPS: Temporarily allow self-signed AMT cert only during post-CCM transition.
+
+    RPS->>Vault: Fetch MPS root key and MPS root cert
+    Vault-->>RPS: MPS root key and MPS root cert
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 Enumerate AMT_PublicPrivateKeyPair bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 Enumerate AMT_PublicPrivateKeyPair bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: Existing AMT key pair inventory
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 GenerateKeyPair bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 GenerateKeyPair bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Generate key pair internally
+    AMT-->>RPS: Public key returned
+
+    Note over AMT: Private key never leaves AMT.
+
+    RPS->>RPS: Generate AMT TLS leaf cert signed by MPS root CA using AMT-generated public key.
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 Add MPS root cert bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 Add MPS root cert bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: ReturnValue=0
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 AddCertificate bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 AddCertificate bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: ReturnValue=0
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 Associate cert with AMT key bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 Associate cert with AMT key bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Bind cert to internal private key
+    AMT-->>RPS: ReturnValue=0
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 Configure AMT local TLS bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 Configure AMT local TLS bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: ReturnValue=0
+
+    RPS->>Vault: Store AMT TLS leaf cert for future verification
+    Vault-->>RPS: Stored
+
+    RPS->>RPS: Wait for AMT TLS rollover
+
+    Note over AMT,RPS: Phase 3: ACM activation (over E2E TLS with new cert)
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS handshake bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS handshake bytes
+    RPC->>LMS: Decode base64 payload and forward TLS bytes
+    LMS->>AMT: Forward TLS bytes to 16993
+    AMT-->>RPS: TLS handshake using AMT TLS cert signed by MPS root
+
+    RPS->>RPS: Validate AMT leaf cert
+    Note right of RPS: 1. Check AMT leaf cert validity period
+    Note right of RPS: 2. Load configured MPS root CA
+    Note right of RPS: 3. Verify AMT leaf signature using MPS root public key
+    Note right of RPS: 4. Validate issuer relationship with MPS root
+    Note right of RPS: 5. Allow issuer formatting mismatch if signature is valid
+
+    Note over RPS: CRL and revocation checking are not implemented.
+
+    RPS->>Kong: JSON tls_data over WS. payload=base64 ACM activation WSMAN bytes
+    Kong->>RPC: JSON tls_data over WSS. payload=base64 ACM activation WSMAN bytes
+    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
+    LMS->>AMT: Forward encrypted TLS bytes
+    AMT-->>RPS: ACM activation WSMAN responses over TLS
+```
+
+### 5.4 Basic Activation Flow (CCM, no TLS tunnel)
 
 For simple CCM activation without `--tls-tunnel`:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant RPC as RPC-Go
-    participant Kong as Kong :443
-    participant RPS as RPS :8080
-    participant AMT as AMT (LMS :16992)
+
+    box Client Machine
+        participant AMT as AMT<br/>LMS :16992
+        participant RPC as RPC-Go
+    end
+
+    box Cloud
+        participant Kong as Kong<br/>API Gateway :443
+        participant RPS as RPS<br/>:8080
+    end
 
     Note over RPC: Gather from MEI:<br/>UUID, version, SKU,<br/>cert hashes, control mode
 
-    RPC->>Kong: WSS :443 /activate
-    Kong->>RPS: WS :8080
+    RPC->>Kong: JSON activate message over WSS
+    Kong->>RPS: Forward JSON activate message
 
-    RPC->>RPS: JSON {method:"activation", payload:{...}}
-
-    Note right of RPS: Resolve profile,<br/>start XState machine
+    Note left of RPS: Resolve profile,<br/>start XState machine
 
     loop WSMAN round-trips (dozens)
-        RPS->>RPC: {method:"wsman", payload: base64(WSMAN HTTP)}
-        RPC->>AMT: Decode base64 → forward to LMS :16992
-        AMT-->>RPC: WSMAN HTTP response
-        RPC-->>RPS: {method:"response", payload: base64(response)}
+        RPS->>Kong: JSON {method:"wsman", payload: base64(WSMAN)}
+        Kong->>RPC: Forward JSON over WSS
+        RPC->>AMT: Decode base64, forward to LMS :16992
+        AMT-->>RPC: WSMAN response
+        RPC-->>Kong: JSON {method:"response", payload: base64(response)} over WSS
+        Kong-->>RPS: Forward JSON
     end
 
-    RPS->>RPC: {method:"success"}
+    RPS->>Kong: JSON {method:"success"}
+    Kong->>RPC: Forward JSON over WSS
     RPC->>Kong: WebSocket Close
 ```
 
-### 5.4 WebSocket Message Structure
+### 5.5 WebSocket Message Structure
 
 **Envelope (all messages):**
 
@@ -591,7 +896,7 @@ sequenceDiagram
 }
 ```
 
-### 5.5 WebSocket Message Methods
+### 5.6 WebSocket Message Methods
 
 | Method | Direction | Purpose |
 |--------|-----------|---------|
@@ -607,12 +912,107 @@ sequenceDiagram
 | `port_switch_ack` | RPC → RPS | Confirm port switch completed |
 | `connection_reset` | RPC → RPS | LMS connection died, RPS should re-establish state |
 
-### 5.6 RPC as Proxy vs Orchestrator
+### 5.7 RPC as Proxy vs Orchestrator
 
 | Mode | Flag | Deployment | How It Works |
 |------|------|-----------|-------------|
 | **Remote Mode** | `-u wss://...` | Cloud deployment | RPC is a **transparent byte proxy**. RPS orchestrates everything — sends WSMAN commands, RPC forwards them to AMT via LMS, sends responses back. RPC does zero protocol interpretation. |
 | **Local Mode** | `-local` | Enterprise / on-prem | RPC is the **orchestrator**. It directly constructs WSMAN calls using `go-wsman-messages`, sends them to AMT via LMS/LME, and handles the activation flow locally without RPS. |
+
+### 5.8 TLS Provisioning Decision Tree
+
+This flowchart shows how RPS decides the TLS path based on device state and AMT version:
+
+```mermaid
+flowchart TD
+    Start([AMT Provisioning]) --> ModeCheck{Device Mode?}
+
+    %% ============================================================
+    %% PATH 1: Already Activated (ACM/CCM)
+    %% ============================================================
+    ModeCheck -->|Activated - ACM / CCM| TLSConfigured{TLS already<br>configured?}
+
+    %% TLS not configured
+    TLSConfigured -->|No| GenCert[RPS generates cert<br>from MPS root and<br>adds it to AMT]
+    GenCert --> Done1[Connect on port 16993<br>RPS: amt_post_tls_reject = true]
+
+    %% TLS already configured
+    TLSConfigured -->|Yes| GetCerts[Get AMT_PublicKeyCertificate<br>and AMT_TLSCredentialsContext]
+    GetCerts --> IdentifyCert[Identify cert AMT<br>is currently using]
+    IdentifyCert --> SignedByMPS{Cert signed by<br>MPS Root?}
+
+    SignedByMPS -->|Yes| Reuse[Switch to port 16993<br>and reconfigure]
+    Reuse --> Done2[RPS: amt_post_tls_reject = true<br>MPS root cert is trusted]
+
+    SignedByMPS -->|No| RegenCert[RPS generates new cert<br>from MPS root and<br>configures it in AMT]
+    RegenCert --> Done3[Connect on port 16993<br>RPS: amt_post_tls_reject = true]
+
+    %% ============================================================
+    %% PATH 2: Pre-Provisioning
+    %% ============================================================
+    ModeCheck -->|Not Activated| PreProv{AMT Version?}
+
+    %% AMT 19+
+    PreProv -->|19+| ODCA[ODCA cert present<br>and validatable]
+    ODCA --> Act19[Activates to CCM<br>over e2e TLS on port 16993<br>RPS: amt_pre_tls_reject = true]
+    Act19 -->|Post-Activation| Self19[AMT generates its own<br>self-signed cert]
+    Self19 --> DMT19[RPS adds DMT self-signed cert<br>to AMT]
+    DMT19 --> RPS19[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
+
+    %% AMT 18 and below
+    PreProv -->|18 and below| TLSCheck{--tls-tunnel<br>flag set?}
+
+    TLSCheck -->|Yes| NoODCA[No ODCA cert available]
+    NoODCA --> Act18TLS[Activates to CCM<br>over non-TLS port 16992]
+    Act18TLS -->|Post-Activation| VersionCheck2{AMT Version?}
+
+    VersionCheck2 -->|16 - 18| Self16[AMT generates its own<br>self-signed cert]
+    Self16 --> DMT16[RPS adds DMT self-signed cert<br>to AMT]
+    DMT16 --> RPS16[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
+
+    VersionCheck2 -->|15 and below| DMT[RPS generates DMT<br>self-signed cert and<br>adds it to AMT]
+    DMT --> RPS15[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
+
+    TLSCheck -->|No| Act18Plain[Activates to CCM<br>over non-TLS port 16992]
+    Act18Plain -->|Post-Activation| NoTLS[No certs used or added<br>remains on port 16992]
+    NoTLS --> RPS18Plain[Both RPS TLS configs<br>not applicable]
+
+    %% Styling
+    classDef version19 fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef version18tls fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef version15 fill:#0891b2,stroke:#0e7490,color:#fff
+    classDef version18plain fill:#64748b,stroke:#475569,color:#fff
+    classDef decision fill:#f59e0b,stroke:#d97706,color:#000
+    classDef rps fill:#dc2626,stroke:#b91c1c,color:#fff
+    classDef rpsok fill:#16a34a,stroke:#15803d,color:#fff
+    classDef acm fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef query fill:#6366f1,stroke:#4f46e5,color:#fff
+
+    class ODCA,Self19 version19
+    class Act19 rpsok
+    class NoODCA,Act18TLS,Self16 version18tls
+    class DMT,DMT16,DMT19 version15
+    class Act18Plain,NoTLS version18plain
+    class ModeCheck,TLSConfigured,SignedByMPS,PreProv,TLSCheck,VersionCheck2 decision
+    class RPS18Plain rps
+    class RPS15,RPS19,RPS16,Done1,Done2,Done3 rpsok
+    class GenCert,RegenCert acm
+    class GetCerts,IdentifyCert query
+    class Reuse query
+```
+
+### 5.9 Key E2E TLS Concepts
+
+| Concept | Details |
+|---------|---------|
+| **OnDie CA (ODCA)** | AMT's factory-installed certificate chain. RPS validates against Intel ODCA root certificates during Phase 1 to verify it's talking to genuine AMT firmware. CRL/revocation checking is **not** implemented. |
+| **Self-signed transition** | After CCM activation, AMT may temporarily present a self-signed cert. RPS temporarily allows this only during the post-CCM transition window. |
+| **Private key isolation** | When RPS calls `GenerateKeyPair()`, AMT generates the key pair internally. The private key **never leaves AMT**. RPS only receives the public key to sign. |
+| **Cert binding** | RPS signs a leaf cert using MPS root CA + AMT's public key, then calls `AddCertificate` and associates it with the internal private key. AMT then uses this cert for TLS. |
+| **amt_pre_tls_reject** | RPS config that controls whether to reject untrusted certs before activation (Phase 1). Set `true` for AMT 19+ (ODCA validation). |
+| **amt_post_tls_reject** | RPS config that controls whether to reject untrusted certs after activation (Phase 2+). Set `true` when RPS owns the MPS root cert used to sign the AMT leaf. |
+| **CCM-then-ACM** | AMT 19+ requires CCM activation first over the TLS tunnel, then TLS cert provisioning, then ACM upgrade. ACM requires cert chain injection which needs the device to be in at least CCM. |
+| **RPC-Go as transparent relay** | RPC-Go does zero TLS processing. It passes raw bytes between the WebSocket and local TCP. The TLS handshake is truly end-to-end between RPS and AMT. |
 
 ---
 
@@ -814,17 +1214,27 @@ sequenceDiagram
 
 ### 7.4 Connection Maintenance
 
+CIRA connections are **in-memory only** — each connection lives as a `ConnectedDevice` object in a `Record<string, ConnectedDevice>` map inside the MPS process. There is no persistent connection state on disk. If the MPS process restarts, all connections are lost and devices must reconnect. The database only tracks *metadata* about the connection (which instance owns it, last seen timestamp, connection status) for routing and monitoring purposes — it does not store the actual socket or session.
+
+This means:
+- **Scaling** requires sticky routing (MPS Router) because the connection object only exists in one MPS instance's memory
+- **Process crashes** cause all connected devices on that instance to appear disconnected until AMT firmware re-establishes CIRA
+- **Graceful shutdown** (SIGINT/SIGTERM) triggers `clearInstanceStatus()` which nulls out `mpsInstance` and sets `connectionStatus=false` for all devices owned by that instance
+
 | Mechanism | Details |
 |-----------|---------|
-| **Keepalive** | AMT sends `APF: KEEPALIVE_REQUEST` periodically; MPS replies with `KEEPALIVE_REPLY`. MPS updates `lastSeen` timestamp in DB. |
-| **Idle Timeout** | MPS sets `socket.setTimeout(CIRA_MAX_IDLE_TIME * 1000)`. If no data received within the timeout, socket is closed. |
-| **Reconnection** | If connection drops, AMT firmware automatically reconnects based on the periodic policy. This is handled entirely by the ME firmware — no OS/RPC involvement needed. |
+| **In-memory storage** | Each authenticated CIRA connection is stored as a `ConnectedDevice` object (holds the TLS socket, AMT credentials, HTTP handler, rate limiter) in a process-level `devices` map keyed by device GUID. |
+| **Keepalive** | AMT sends `APF: KEEPALIVE_REQUEST` every ~30 seconds (`CIRA_KEEPALIVE_INTERVAL`). MPS replies with `KEEPALIVE_REPLY` and updates `lastSeen` timestamp in DB. |
+| **Idle Timeout** | MPS sets `socket.setTimeout(90s)` (`CIRA_MAX_IDLE_TIME`). If no data received within 90 seconds, socket is closed and the device record is cleaned up. |
+| **DB metadata sync** | On connect: sets `connectionStatus=true`, `mpsInstance=<instance_name>`, `lastConnected=now()`. On keepalive: updates `lastSeen`. On disconnect: sets `connectionStatus=false`, `mpsInstance=null`, `lastDisconnected=now()`. |
+| **Duplicate connection handling** | If a device connects while an existing connection exists (same GUID), MPS closes the old socket first (`ciraSocket.end()`), cleans up the old record, then stores the new connection. |
+| **Reconnection** | If connection drops, AMT firmware automatically reconnects based on the CIRA periodic policy. This is handled entirely by the ME firmware — no OS/RPC involvement needed. |
 | **Environment Detection** | AMT checks if it's on the corporate network (by DNS suffix). If detected, CIRA connection is not established (device is already locally reachable). |
-| **Multi-Instance Tracking** | Each MPS instance writes its `instance_name` to `device.mpsInstance` in the DB. On disconnect, this is cleared. On process exit, SIGINT/SIGTERM handlers clean up all owned device records. |
+| **Graceful shutdown** | On SIGINT/SIGTERM/exit, MPS calls `db.devices.clearInstanceStatus(instance_name)` which sets `mpsInstance=null` and `connectionStatus=false` for all devices owned by this instance. |
 
 ---
 
-## 8. MPS Router: Scaled Deployment & Device Affinity
+## 8. MPS Router: Scaled Deployment & Connection Routing
 
 ### 8.1 The Problem
 
@@ -1079,19 +1489,100 @@ this.ips = new IPS.Messages()  // IPS class messages
 
 These build the SOAP XML string, which is then wrapped in an HTTP POST request by `HttpHandler` and sent through the CIRA channel.
 
-### 10.5 Key WSMAN Classes
+### 10.5 WSMAN Classes
 
-| Class | Namespace | Purpose |
-|-------|-----------|---------|
-| `AMT_GeneralSettings` | AMT | Hostname, digest realm, network settings |
-| `AMT_RemoteAccessService` | AMT | Register MPS, add CIRA policies |
-| `AMT_PublicKeyManagementService` | AMT | Certificate operations |
-| `AMT_RedirectionService` | AMT | KVM/SOL/IDER enable/disable |
-| `AMT_TLSSettingData` | AMT | TLS configuration |
-| `CIM_PowerManagementService` | CIM | Power on/off/reset/cycle |
-| `CIM_SoftwareIdentity` | CIM | AMT firmware version |
-| `IPS_HostBasedSetupService` | IPS | Activation (Setup, AdminSetup) |
-| `IPS_OptInService` | IPS | User consent configuration |
+The DMT codebase implements 80+ WSMAN classes across three namespaces. These are implemented in `wsman-messages` (TypeScript) and `go-wsman-messages` (Go).
+
+#### AMT Classes (Provisioning, Security & Remote Access)
+
+| Class | Purpose |
+|-------|---------|
+| `AMT_GeneralSettings` | Hostname, digest realm, network settings |
+| `AMT_SetupAndConfigurationService` | Provisioning mode, unprovision, commit changes |
+| `AMT_AuthorizationService` | User/ACL authorization management |
+| `AMT_TimeSynchronizationService` | Time sync between OS and AMT |
+| `AMT_PublicKeyCertificate` | Public key certificate store |
+| `AMT_PublicKeyManagementService` | Add/remove certificates and keys |
+| `AMT_PublicPrivateKeyPair` | RSA key pair store |
+| `AMT_TLSSettingData` | TLS configuration (mutual auth, ports) |
+| `AMT_TLSCredentialContext` | Certificate-to-TLS-setting association |
+| `AMT_TLSProtocolEndpointCollection` | TLS endpoint collection |
+| `AMT_RemoteAccessService` | Register MPS, add CIRA policies |
+| `AMT_RemoteAccessPolicyRule` | CIRA policy rules (periodic, alert, etc.) |
+| `AMT_RemoteAccessPolicyAppliesToMPS` | Policy-to-MPS association |
+| `AMT_ManagementPresenceRemoteSAP` | MPS server connection endpoint |
+| `AMT_MPSUsernamePassword` | MPS connection credentials |
+| `AMT_RemoteAccessCapabilities` | Remote access capability info |
+| `AMT_UserInitiatedConnectionService` | User-initiated CIRA connection |
+| `AMT_EnvironmentDetectionSettingData` | Domain detection settings (corporate vs. remote) |
+| `AMT_RedirectionService` | KVM/SOL/IDER enable/disable |
+| `AMT_BootSettingData` | Boot configuration settings |
+| `AMT_BootCapabilities` | Boot capability enumeration |
+| `AMT_EthernetPortSettings` | Wired/wireless NIC configuration |
+| `AMT_WiFiPortConfigurationService` | WiFi profile configuration |
+| `AMT_8021XProfile` | 802.1x authentication profile |
+| `AMT_8021xCredentialContext` | 802.1x credential context |
+| `AMT_AlarmClockService` | Alarm clock/wake timer management |
+| `AMT_AuditLog` | Security audit log access |
+| `AMT_MessageLog` | AMT message log |
+| `AMT_SystemPowerScheme` | Power scheme management |
+| `AMT_KerberosSettingData` | Kerberos authentication settings |
+
+#### CIM Classes (Hardware, Power & System Info)
+
+| Class | Purpose |
+|-------|---------|
+| `CIM_PowerManagementService` | Power on/off/reset/cycle |
+| `CIM_PowerManagementCapabilities` | Supported power states |
+| `CIM_AssociatedPowerManagementService` | Power service association |
+| `CIM_SoftwareIdentity` | AMT firmware version |
+| `CIM_ComputerSystemPackage` | Computer-to-chassis association |
+| `CIM_Processor` | CPU info |
+| `CIM_PhysicalMemory` | RAM module info |
+| `CIM_MediaAccessDevice` | Storage device info |
+| `CIM_Card` | System board info |
+| `CIM_Chassis` | Chassis/enclosure info |
+| `CIM_Chip` | Chipset info |
+| `CIM_PhysicalPackage` | Physical package container |
+| `CIM_Battery` | Battery status |
+| `CIM_Fan` | Fan/cooling info |
+| `CIM_Sensor` | Hardware sensor readings |
+| `CIM_BIOSElement` | BIOS information |
+| `CIM_BootConfigSetting` | Boot configuration |
+| `CIM_BootService` | Boot service operations |
+| `CIM_BootSourceSetting` | Boot source/device setting |
+| `CIM_EthernetPort` | Ethernet port hardware info |
+| `CIM_KVMRedirectionSAP` | KVM redirection service access point |
+| `CIM_RedirectionService` | Redirection service status |
+| `CIM_IEEE8021xSettings` | 802.1x authentication settings |
+| `CIM_WiFiEndpoint` | WiFi endpoint status |
+| `CIM_WiFiEndpointSettings` | WiFi profile settings |
+| `CIM_WiFiPort` | WiFi port hardware info |
+| `CIM_WiFiPortCapabilities` | WiFi port capabilities |
+| `CIM_CredentialContext` | Credential context association |
+| `CIM_ConcreteDependency` | Concrete dependency association |
+| `CIM_ServiceAvailableToElement` | Service-to-element association |
+
+#### IPS Classes (Intel Platform-Specific)
+
+| Class | Purpose |
+|-------|---------|
+| `IPS_HostBasedSetupService` | Host-based activation (Setup, AdminSetup) |
+| `IPS_OptInService` | User consent configuration |
+| `IPS_KVMRedirectionSettingData` | KVM settings (consent, port) |
+| `IPS_AlarmClockOccurrence` | Individual alarm occurrence instance |
+| `IPS_HostIPSettings` | Host IP configuration |
+| `IPS_IEEE8021xSettings` | IPS-specific 802.1x settings |
+| `IPS_8021xCredentialContext` | IPS 802.1x credential context |
+| `IPS_IPv6PortSettings` | IPv6 port configuration |
+| `IPS_HTTPProxyService` | HTTP proxy service management |
+| `IPS_HTTPProxyAccessPoint` | HTTP proxy access point |
+| `IPS_LANEndpoint` | LAN endpoint status |
+| `IPS_PowerManagementService` | OS power saving state |
+| `IPS_ProvisioningRecordLog` | Provisioning record log |
+| `IPS_ScreenSettingData` | Screen/display settings |
+| `IPS_SecIOService` | Secure IO service |
+| `IPS_HostBootReason` | Host boot reason information |
 
 ---
 
@@ -1146,345 +1637,9 @@ graph LR
 
 ---
 
-## 12. E2E TLS Activation (AMT 19+)
+## 12. Data Storage: Vault vs Database
 
-### 12.1 Overview
-
-AMT 19+ devices enforce TLS on port 16993 — there is no plaintext 16992 endpoint. The activation uses a multi-phase approach: **CCM first** (over a TLS tunnel), then **TLS certificate provisioning**, and finally **ACM upgrade** (over a new TLS tunnel with the provisioned cert).
-
-RPC-Go supports end-to-end TLS where RPS performs the actual TLS handshake directly with AMT firmware, and RPC-Go acts as a **transparent byte relay** — it doesn't do any TLS processing.
-
-### 12.2 E2E TLS Architecture
-
-```mermaid
-graph LR
-    subgraph Cloud
-        RPS["RPS Service<br/>tls.TLSSocket<br/>(encrypt/decrypt)"]
-        Kong["Kong<br/>WSS TLS termination"]
-    end
-
-    subgraph Device["Client Machine"]
-        RPC["rpc-go<br/>WebSocket client<br/>Byte-forwarding proxy<br/>(no TLS processing)"]
-        LMS["LMS<br/>Local AMT interface"]
-        AMT["Intel AMT 19<br/>TLS server :16993"]
-    end
-
-    RPS -->|"JSON tls_data<br/>over WS"| Kong
-    Kong -->|"JSON tls_data<br/>over WSS"| RPC
-    RPC -->|"Decode base64<br/>raw TLS bytes"| LMS
-    LMS -->|"Forward to<br/>port 16993"| AMT
-
-    AMT -->|"TLS bytes"| LMS
-    LMS -->|"Raw bytes"| RPC
-    RPC -->|"base64 encode<br/>JSON tls_data"| Kong
-    Kong -->|"Forward WS"| RPS
-
-    style RPS fill:#0068B5,color:#fff
-    style AMT fill:#6c3483,color:#fff
-    style RPC fill:#B43232,color:#fff
-```
-
-> **Key insight:** Kong, rpc-go, and LMS forward payload bytes but **cannot decrypt** the WSMAN HTTP/XML content. The TLS tunnel is truly end-to-end between RPS and AMT.
-
-### 12.3 Complete E2E TLS Activation Sequence (AMT 19+ ACM)
-
-```mermaid
-sequenceDiagram
-    autonumber
-
-    box Cloud
-        participant DB as DB<br/>Non-secret config
-        participant Vault as Vault<br/>Secrets and Certs
-        participant RPS as RPS Service<br/>TLS client
-        participant Kong as API Gateway<br/>Kong<br/>WSS TLS termination
-    end
-
-    box Client Machine
-        participant RPC as rpc-go<br/>WebSocket client<br/>Byte-forwarding proxy
-        participant LMS as LMS<br/>Local AMT interface
-        participant AMT as Intel AMT 19<br/>TLS server
-    end
-
-    Note over RPC,AMT: rpc-go, LMS, and AMT are on the client machine.
-    Note over DB,Kong: DB, Vault, RPS, and API Gateway are running in the cloud.
-    Note over LMS,AMT: AMT 19 local TLS path uses 16993 only. 16992 is not used in this flow.
-    Note over RPS,RPC: All tunnel traffic uses JSON tls_data messages. The payload field carries base64 encoded TLS bytes.
-
-    RPC->>Kong: Open WSS connection
-    Note left of Kong: Kong presents WebSocket TLS cert
-    Kong-->>RPC: Complete WSS TLS handshake
-
-    Kong->>RPS: Forward WebSocket connection to RPS
-    Note left of Kong: Kong terminates WSS TLS and forwards WS traffic to RPS
-
-    RPC->>Kong: JSON activate message over WSS
-    Kong->>RPS: Forward JSON activate message over WS
-
-    Note right of RPS: method=activate
-    Note right of RPS: protocolVersion=4.0.0
-    Note right of RPS: payload.ver=19.0.5
-    Note right of RPS: payload.uuid=device uuid
-    Note right of RPS: payload.tlsEnforced=true
-    Note right of RPS: payload.profile=acm
-
-    RPS->>DB: Read AMT profile and CIRA config
-    DB-->>RPS: Profile, TLS mode, non-secret config
-
-    RPS->>Vault: Read AMT and MEBx password
-    Vault-->>RPS: Secrets
-
-    RPS->>RPS: tlsEnforced=true. Enable TLS tunnel mode.
-
-    Note over RPS,AMT: Phase 1: Pre-activation TLS validation uses Intel ODCA trust only.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS ClientHello bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS ClientHello bytes
-
-    RPC->>LMS: Decode base64 payload and forward raw TLS bytes
-    LMS->>AMT: Forward TLS bytes to 16993
-
-    AMT-->>LMS: TLS ServerHello and AMT ODCA cert chain
-    LMS-->>RPC: Forward TLS bytes
-    RPC-->>Kong: JSON tls_data over WSS. payload=base64 TLS response bytes
-    Kong-->>RPS: JSON tls_data over WS. payload=base64 TLS response bytes
-
-    RPS->>RPS: Capture and parse AMT cert chain from TLS handshake
-
-    RPS->>RPS: Validate ODCA chain
-    Note right of RPS: 1. Ensure peer certificate chain exists
-    Note right of RPS: 2. Check validity period for every cert in chain
-    Note right of RPS: 3. Verify each cert is signed by the next cert in chain
-    Note right of RPS: 4. Load trusted Intel ODCA root certificates
-    Note right of RPS: 5. Verify top cert fingerprint matches trusted ODCA root
-    Note right of RPS: 6. Or verify top cert is signed by trusted ODCA root
-    Note right of RPS: 7. Skip EKU validation intentionally
-
-    Note over RPS: CRL and revocation checking are not implemented.
-
-    RPS->>RPS: Complete TLS handshake. TLS tunnel established.
-
-    Note over RPS,AMT: WSMAN HTTP/XML is encrypted inside RPS to AMT TLS.
-    Note over Kong,LMS: Kong, rpc-go, and LMS forward payload bytes but cannot decrypt HTTPS/XML.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 encrypted WSMAN TLS bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 encrypted WSMAN TLS bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes to 16993
-    AMT-->>LMS: HTTP 401 challenge inside encrypted TLS
-    LMS-->>RPC: Forward encrypted TLS response bytes
-    RPC-->>Kong: JSON tls_data over WSS. payload=base64 encrypted TLS response bytes
-    Kong-->>RPS: JSON tls_data over WS. payload=base64 encrypted TLS response bytes
-
-    RPS->>RPS: Close and reset tunnel after 401
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 new TLS tunnel bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 new TLS tunnel bytes
-    RPC->>LMS: Decode base64 payload and forward TLS bytes
-    LMS->>AMT: Forward TLS bytes to 16993
-    AMT-->>RPS: TLS established again through Kong, rpc-go, and LMS
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN digest auth bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN digest auth bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: AMT_GeneralSettings response over TLS
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN Setup bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN Setup bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: SetupResponse ReturnValue=0
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 WSMAN CommitChanges bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 WSMAN CommitChanges bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: CommitChangesResponse ReturnValue=0
-
-    Note over RPS,AMT: Device is now activated in CCM.
-
-    Note over RPS,AMT: Phase 2: After CCM activation, AMT may temporarily present a self-signed TLS cert.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS handshake bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS handshake bytes
-    RPC->>LMS: Decode base64 payload and forward TLS bytes
-    LMS->>AMT: Forward TLS bytes to 16993
-    AMT-->>RPS: TLS handshake using temporary self-signed AMT cert
-
-    RPS->>RPS: Temporarily allow self-signed AMT cert only during post-CCM transition.
-
-    RPS->>Vault: Fetch MPS root key and MPS root cert
-    Vault-->>RPS: MPS root key and MPS root cert
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 Enumerate AMT_PublicPrivateKeyPair bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 Enumerate AMT_PublicPrivateKeyPair bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: Existing AMT key pair inventory
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 GenerateKeyPair bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 GenerateKeyPair bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Generate key pair internally
-    AMT-->>RPS: Public key returned
-
-    Note over AMT: Private key never leaves AMT.
-
-    RPS->>RPS: Generate AMT TLS leaf cert signed by MPS root CA using AMT-generated public key.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 Add MPS root cert bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 Add MPS root cert bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: ReturnValue=0
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 AddCertificate bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 AddCertificate bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: ReturnValue=0
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 Associate cert with AMT key bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 Associate cert with AMT key bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Bind cert to internal private key
-    AMT-->>RPS: ReturnValue=0
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 Configure AMT local TLS bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 Configure AMT local TLS bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: ReturnValue=0
-
-    RPS->>Vault: Store AMT TLS leaf cert for future verification
-    Vault-->>RPS: Stored
-
-    RPS->>RPS: Wait for AMT TLS rollover
-
-    Note over RPS,AMT: Phase 3: AMT switches to RPS-generated TLS cert signed by MPS root.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 TLS handshake bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 TLS handshake bytes
-    RPC->>LMS: Decode base64 payload and forward TLS bytes
-    LMS->>AMT: Forward TLS bytes to 16993
-    AMT-->>RPS: TLS handshake using AMT TLS cert signed by MPS root
-
-    RPS->>RPS: Validate AMT leaf cert
-    Note right of RPS: 1. Check AMT leaf cert validity period
-    Note right of RPS: 2. Load configured MPS root CA
-    Note right of RPS: 3. Verify AMT leaf signature using MPS root public key
-    Note right of RPS: 4. Validate issuer relationship with MPS root
-    Note right of RPS: 5. Allow issuer formatting mismatch if signature is valid
-
-    Note over RPS: CRL and revocation checking are not implemented.
-
-    RPS->>Kong: JSON tls_data over WS. payload=base64 ACM activation WSMAN bytes
-    Kong->>RPC: JSON tls_data over WSS. payload=base64 ACM activation WSMAN bytes
-    RPC->>LMS: Decode base64 payload and forward encrypted TLS bytes
-    LMS->>AMT: Forward encrypted TLS bytes
-    AMT-->>RPS: ACM activation WSMAN responses over TLS
-```
-
-### 12.4 TLS Provisioning Decision Tree
-
-This flowchart shows how RPS decides the TLS path based on device state and AMT version:
-
-```mermaid
-flowchart TD
-    Start([AMT Provisioning]) --> ModeCheck{Device Mode?}
-
-    %% ============================================================
-    %% PATH 1: Already Activated (ACM/CCM)
-    %% ============================================================
-    ModeCheck -->|Activated - ACM / CCM| TLSConfigured{TLS already<br>configured?}
-
-    %% TLS not configured
-    TLSConfigured -->|No| GenCert[RPS generates cert<br>from MPS root and<br>adds it to AMT]
-    GenCert --> Done1[Connect on port 16993<br>RPS: amt_post_tls_reject = true]
-
-    %% TLS already configured
-    TLSConfigured -->|Yes| GetCerts[Get AMT_PublicKeyCertificate<br>and AMT_TLSCredentialsContext]
-    GetCerts --> IdentifyCert[Identify cert AMT<br>is currently using]
-    IdentifyCert --> SignedByMPS{Cert signed by<br>MPS Root?}
-
-    SignedByMPS -->|Yes| Reuse[Switch to port 16993<br>and reconfigure]
-    Reuse --> Done2[RPS: amt_post_tls_reject = true<br>MPS root cert is trusted]
-
-    SignedByMPS -->|No| RegenCert[RPS generates new cert<br>from MPS root and<br>configures it in AMT]
-    RegenCert --> Done3[Connect on port 16993<br>RPS: amt_post_tls_reject = true]
-
-    %% ============================================================
-    %% PATH 2: Pre-Provisioning
-    %% ============================================================
-    ModeCheck -->|Not Activated| PreProv{AMT Version?}
-
-    %% AMT 19+
-    PreProv -->|19+| ODCA[ODCA cert present<br>and validatable]
-    ODCA --> Act19[Activates to CCM<br>over e2e TLS on port 16993<br>RPS: amt_pre_tls_reject = true]
-    Act19 -->|Post-Activation| Self19[AMT generates its own<br>self-signed cert]
-    Self19 --> DMT19[RPS adds DMT self-signed cert<br>to AMT]
-    DMT19 --> RPS19[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
-
-    %% AMT 18 and below
-    PreProv -->|18 and below| TLSCheck{--tls-tunnel<br>flag set?}
-
-    TLSCheck -->|Yes| NoODCA[No ODCA cert available]
-    NoODCA --> Act18TLS[Activates to CCM<br>over non-TLS port 16992]
-    Act18TLS -->|Post-Activation| VersionCheck2{AMT Version?}
-
-    VersionCheck2 -->|16 - 18| Self16[AMT generates its own<br>self-signed cert]
-    Self16 --> DMT16[RPS adds DMT self-signed cert<br>to AMT]
-    DMT16 --> RPS16[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
-
-    VersionCheck2 -->|15 and below| DMT[RPS generates DMT<br>self-signed cert and<br>adds it to AMT]
-    DMT --> RPS15[RPS: amt_post_tls_reject = true<br>RPS owns the DMT root cert]
-
-    TLSCheck -->|No| Act18Plain[Activates to CCM<br>over non-TLS port 16992]
-    Act18Plain -->|Post-Activation| NoTLS[No certs used or added<br>remains on port 16992]
-    NoTLS --> RPS18Plain[Both RPS TLS configs<br>not applicable]
-
-    %% Styling
-    classDef version19 fill:#2563eb,stroke:#1e40af,color:#fff
-    classDef version18tls fill:#7c3aed,stroke:#5b21b6,color:#fff
-    classDef version15 fill:#0891b2,stroke:#0e7490,color:#fff
-    classDef version18plain fill:#64748b,stroke:#475569,color:#fff
-    classDef decision fill:#f59e0b,stroke:#d97706,color:#000
-    classDef rps fill:#dc2626,stroke:#b91c1c,color:#fff
-    classDef rpsok fill:#16a34a,stroke:#15803d,color:#fff
-    classDef acm fill:#0d9488,stroke:#0f766e,color:#fff
-    classDef query fill:#6366f1,stroke:#4f46e5,color:#fff
-
-    class ODCA,Self19 version19
-    class Act19 rpsok
-    class NoODCA,Act18TLS,Self16 version18tls
-    class DMT,DMT16,DMT19 version15
-    class Act18Plain,NoTLS version18plain
-    class ModeCheck,TLSConfigured,SignedByMPS,PreProv,TLSCheck,VersionCheck2 decision
-    class RPS18Plain rps
-    class RPS15,RPS19,RPS16,Done1,Done2,Done3 rpsok
-    class GenCert,RegenCert acm
-    class GetCerts,IdentifyCert query
-    class Reuse query
-```
-
-### 12.5 Key E2E TLS Concepts
-
-| Concept | Details |
-|---------|---------|
-| **OnDie CA (ODCA)** | AMT's factory-installed certificate chain. RPS validates against Intel ODCA root certificates during Phase 1 to verify it's talking to genuine AMT firmware. CRL/revocation checking is **not** implemented. |
-| **Self-signed transition** | After CCM activation, AMT may temporarily present a self-signed cert. RPS temporarily allows this only during the post-CCM transition window. |
-| **Private key isolation** | When RPS calls `GenerateKeyPair()`, AMT generates the key pair internally. The private key **never leaves AMT**. RPS only receives the public key to sign. |
-| **Cert binding** | RPS signs a leaf cert using MPS root CA + AMT's public key, then calls `AddCertificate` and associates it with the internal private key. AMT then uses this cert for TLS. |
-| **amt_pre_tls_reject** | RPS config that controls whether to reject untrusted certs before activation (Phase 1). Set `true` for AMT 19+ (ODCA validation). |
-| **amt_post_tls_reject** | RPS config that controls whether to reject untrusted certs after activation (Phase 2+). Set `true` when RPS owns the MPS root cert used to sign the AMT leaf. |
-| **CCM-then-ACM** | AMT 19+ requires CCM activation first over the TLS tunnel, then TLS cert provisioning, then ACM upgrade. ACM requires cert chain injection which needs the device to be in at least CCM. |
-| **RPC-Go as transparent relay** | RPC-Go does zero TLS processing. It passes raw bytes between the WebSocket and local TCP. The TLS handshake is truly end-to-end between RPS and AMT. |
-
----
-
-## 13. Data Storage: Vault vs Database
-
-### 13.1 What Goes Where
+### 12.1 What Goes Where
 
 | Data Type | Storage | Path / Table | Why |
 |-----------|---------|-------------|-----|
@@ -1504,7 +1659,7 @@ flowchart TD
 | **Wireless configs** | PostgreSQL (rpsdb) | `wirelessconfigs` table | SSID, auth method, encryption |
 | **802.1x configs** | PostgreSQL (rpsdb) | `ieee8021xconfigs` table | EAP type, CA cert references |
 
-### 13.2 Design Principle
+### 12.2 Design Principle
 
 **Secrets (passwords, private keys, certificates with keys) go to Vault. Everything else goes to PostgreSQL.**
 
@@ -1516,31 +1671,54 @@ This separation ensures:
 
 ---
 
-## 14. Sample Web UI: Production Readiness Assessment
+## 13. Production Integration Guide
 
-### 14.1 Component Intended Usage
+> **DMT is designed as a toolkit for ISVs to integrate into their existing platforms — not as a standalone production system.** The reference `docker-compose.yml`, sample configurations, and Sample Web UI are provided to demonstrate how the components work together and to accelerate development. ISVs are expected to leverage their existing infrastructure (container orchestration, databases, secret stores, API gateways, identity providers) and deploy DMT services into their existing clusters. You are the expert on your production environment — the guidance below identifies integration points, not prescriptions.
 
-| Component | Purpose | Production Intent |
-|-----------|---------|-------------------|
-| **Sample Web UI** | Reference implementation, demo, developer quickstart | **Not intended for direct production use** |
-| **ui-toolkit-angular** / **ui-toolkit-react** | Reusable KVM/SOL/IDER components | **Designed for embedding in production applications** |
-| **MPS/RPS REST APIs** | Core management services | **Production-ready backend** |
+### 13.1 Infrastructure Replacements
 
-### 14.2 What Would Be Needed for Production
+The docker-compose reference deployment includes supporting services (PostgreSQL, Vault, Kong) for convenience. In production, replace these with your existing enterprise equivalents:
 
-| Area | Current State | Production Requirement |
-|------|--------------|----------------------|
-| **Authentication** | Basic username/password to MPS, optional OAuth2/OIDC | Integrate with enterprise IdP (Active Directory, Okta, etc.) |
-| **Authorization** | Basic tenant isolation via `tenantId` | Role-based access control (RBAC), fine-grained permissions |
-| **Audit Trail** | AMT audit logs only | Application-level audit logging for compliance |
-| **Scalability** | Single-instance tested | Load testing, CDN for static assets, horizontal scaling |
-| **Monitoring** | Health endpoints only | APM integration (DataDog, New Relic, etc.), alerting |
-| **Error Handling** | Developer-oriented error messages | User-friendly error handling and recovery flows |
-| **Accessibility** | Partial (Material UI defaults) | Full WCAG 2.1 compliance |
+| Reference Component | Production Replacement | Configuration |
+|--------------------|-----------------------|---------------|
+| **PostgreSQL** | Your existing cloud-hosted database service (Azure SQL, AWS RDS, Cloud SQL, etc.) | Configure `MPS_DB_*` and `RPS_DB_*` environment variables to point to your database. MPS and RPS use standard PostgreSQL-compatible connections. |
+| **Vault** | Your existing key vault service (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault Enterprise, etc.) | Configure the `SECRETS_PATH` environment variable and implement the `ISecretManagerService` interface for your provider. |
+| **Kong** | Your existing API gateway (Azure API Management, AWS API Gateway, Nginx, Envoy, etc.) | Route `/mps/` and `/rps/` prefixes to the respective services. Apply JWT validation and rate limiting at your gateway layer. |
+| **Docker Compose** | Your existing container orchestration (Kubernetes, ECS, AKS, EKS, GKE, Nomad, etc.) | Deploy MPS, RPS, and MPS-Router as containers/pods in your cluster. The `kubernetes/charts/` directory provides Helm chart references. |
 
-### 14.3 Recommended Approach for Production
+### 13.2 Authentication & Authorization
 
-**Best practice: Build a custom console using the DMT APIs and ui-toolkit components as building blocks.**
+DMT's reference deployment uses Kong JWT for API authentication. In production, integrate with your existing identity provider:
+
+- **API Authentication**: Configure your API gateway or middleware to validate tokens from your IdP (Active Directory, Okta, Auth0, Keycloak, etc.) on all MPS and RPS API routes
+- **Authorization/RBAC**: Implement role-based access control at your middleware or gateway layer — DMT APIs accept authorized requests and do not enforce roles internally
+
+### 13.3 Multi-Tenancy
+
+If deploying in a multi-tenant environment:
+
+1. **Custom middleware** — Add a middleware layer (or modify the existing one) that extracts the `tenantId` from your authenticated user context and injects it into every request to MPS and RPS
+2. **Tenant isolation** — MPS and RPS use `tenantId` to scope all database queries and Vault paths, ensuring tenants cannot access each other's devices or configurations
+3. **Build custom image** — Add your modified middleware file to the MPS/RPS Docker images at build time
+
+### 13.4 RPC-Go Integration
+
+RPC-Go is designed to be embedded into your existing device management agent or deployed alongside it:
+
+- **As a subprocess** — Launch `rpc` as a child process from your agent, invoking activation/deactivation commands as needed
+- **As a library** — Import RPC-Go packages directly into your Go-based agent (the `pkg/` and `internal/` packages are structured for reuse)
+- **Agent distribution** — Bundle the `rpc` binary with your agent installer and invoke it during device onboarding workflows
+
+### 13.5 UI Integration
+
+The **Sample Web UI** is a reference implementation and demo — not intended for direct production use. For production, embed the DMT ui-toolkit components into your existing management console:
+
+| Component | Framework | What It Provides |
+|-----------|-----------|-----------------|
+| **ui-toolkit-react** | React | KVM, SOL, and IDER viewer components |
+| **ui-toolkit-angular** | Angular | KVM, SOL, and IDER viewer components |
+
+These are production-grade, tested components that handle the MPS WebSocket connections, rendering, and input forwarding. Embed them in your console alongside your existing device management UI, authentication, and RBAC layers.
 
 ```mermaid
 graph TB
@@ -1548,25 +1726,71 @@ graph TB
         Auth["Your Auth & RBAC Layer"]
         BizLogic["Your Business Logic &<br/>Workflow Orchestration"]
         UIToolkit["DMT ui-toolkit<br/>(KVM/SOL/IDER components)<br/>Angular or React"]
-        APIs["DMT REST APIs (MPS + RPS)<br/>Your API wrapper / middleware"]
+        APIs["Your API Gateway / Middleware"]
     end
 
     Auth --> BizLogic
     BizLogic --> UIToolkit
     UIToolkit --> APIs
-    APIs --> MPS["MPS Backend"]
-    APIs --> RPS["RPS Backend"]
+    APIs --> MPS["MPS"]
+    APIs --> RPS["RPS"]
 
     style YourApp fill:#f0f5fa,color:#000
     style UIToolkit fill:#0068B5,color:#fff
     style APIs fill:#008080,color:#fff
 ```
 
+### 13.6 Deployment Topology
+
+Deploy DMT services as pods/containers in your existing cluster rather than standing up a separate environment:
+
+```mermaid
+graph TB
+    subgraph Cluster["Your Existing Kubernetes Cluster"]
+        subgraph DMTNamespace["dmt namespace"]
+            MPS["MPS Pod"]
+            RPS["RPS Pod"]
+            Router["MPS-Router Pod<br/>(if scaled)"]
+        end
+
+        subgraph ExistingInfra["Your Existing Infrastructure"]
+            GW["API Gateway"]
+            DB["Database Service"]
+            KV["Key Vault"]
+            IdP["Identity Provider"]
+        end
+    end
+
+    GW --> MPS
+    GW --> RPS
+    MPS --> DB
+    RPS --> DB
+    MPS --> KV
+    RPS --> KV
+    GW --> IdP
+
+    style DMTNamespace fill:#E3F2FD,color:#000
+    style ExistingInfra fill:#F5F5F5,color:#000
+```
+
+### 13.7 Summary Checklist
+
+| Integration Point | Action |
+|------------------|--------|
+| Container orchestration | Deploy MPS, RPS, MPS-Router in your existing cluster |
+| Database | Point MPS/RPS at your managed database service |
+| Secrets | Configure MPS/RPS to use your key vault |
+| API Gateway | Route DMT API paths through your existing gateway |
+| Authentication | Validate tokens from your IdP on DMT API routes |
+| Multi-tenancy | Inject `tenantId` from authenticated context into requests |
+| RPC-Go | Integrate into your device agent (subprocess or library) |
+| UI | Embed ui-toolkit-react or ui-toolkit-angular in your console |
+
 ---
 
-## 15. Security Architecture
+## 14. Security Architecture
 
-### 15.1 Authentication Layers
+### 14.1 Authentication Layers
 
 | Layer | Mechanism | Details |
 |-------|-----------|---------|
@@ -1578,7 +1802,7 @@ graph TB
 | **Services → Vault** | Vault Token | Dev token for development, AppRole/Kubernetes auth for production |
 | **Services → PostgreSQL** | Username/Password | Via connection string |
 
-### 15.2 TLS Certificates
+### 14.2 TLS Certificates
 
 The system uses **four certificates** for different purposes:
 
@@ -1644,9 +1868,9 @@ flowchart TB
 
 ---
 
-## 16. Appendix: Port & Protocol Reference
+## 15. Appendix: Port & Protocol Reference
 
-### 16.1 Cloud Services
+### 15.1 Cloud Services
 
 | Service | Port | Protocol | Direction | Purpose |
 |---------|------|----------|-----------|---------|
@@ -1660,7 +1884,7 @@ flowchart TB
 | Vault | 8200 | HTTP | Internal | Secrets management |
 | Web UI | 80 | HTTP | Internal (via Kong) | Management console |
 
-### 16.2 AMT Device Ports (tunneled through CIRA or accessed locally)
+### 15.2 AMT Device Ports (tunneled through CIRA or accessed locally)
 
 | Port | Protocol | Service | Used By |
 |------|----------|---------|---------|
