@@ -15,12 +15,13 @@
 7. [CIRA Connection: Establishment & Maintenance](#7-cira-connection-establishment--maintenance)
 8. [MPS Router: Scaled Deployment & Connection Routing](#8-mps-router-scaled-deployment--connection-routing)
 9. [Command Execution: API Request to Device Action](#9-command-execution-api-request-to-device-action)
-10. [WSMAN Protocol Primer](#10-wsman-protocol-primer)
+10. [WSMAN Protocol](#10-wsman-protocol)
 11. [APF Protocol Overview](#11-apf-protocol-overview)
-12. [Data Storage: Vault vs Database](#12-data-storage-vault-vs-database)
-13. [Production Integration Guide](#13-production-integration-guide)
-14. [Security Architecture](#14-security-architecture)
-15. [Appendix: Port & Protocol Reference](#15-appendix-port--protocol-reference)
+12. [KVM, SOL & IDER: Redirection Features](#12-kvm-sol--ider-redirection-features)
+13. [Data Storage: Vault vs Database](#13-data-storage-vault-vs-database)
+14. [Production Integration Guide](#14-production-integration-guide)
+15. [Security Architecture](#15-security-architecture)
+16. [Appendix: Port & Protocol Reference](#16-appendix-port--protocol-reference)
 
 ---
 
@@ -1435,7 +1436,7 @@ sequenceDiagram
 
 ---
 
-## 10. WSMAN Protocol Primer
+## 10. WSMAN Protocol
 
 ### 10.1 What is WSMAN?
 
@@ -1637,9 +1638,204 @@ graph LR
 
 ---
 
-## 12. Data Storage: Vault vs Database
+## 12. KVM, SOL & IDER: Redirection Features
 
-### 12.1 What Goes Where
+AMT provides three redirection features that allow remote operators to interact with a device as if physically present. These all use the **Intel AMT Redirection Protocol** over dedicated ports, proxied through MPS via WebSocket.
+
+### 12.1 Feature Summary
+
+| Feature | Full Name | Protocol | AMT Port | Purpose |
+|---------|-----------|----------|----------|---------|
+| **KVM** | Keyboard, Video, Mouse | RFB 3.8 (VNC) | 16994 | Remote desktop — view screen, control keyboard and mouse |
+| **SOL** | Serial Over LAN | Serial terminal | 16994 | Remote serial console — BIOS setup, OS install, recovery |
+| **IDER** | IDE Redirection | USB-R (storage redirection) | 16994 | Mount ISO/floppy images to boot from remotely |
+
+All three features connect to AMT port **16994** (the redirection port). The Intel AMT Redirection Protocol handles session setup, authentication, and multiplexing between the three services.
+
+Reference: [RFB Protocol 3.8 (RFC 6143)](https://datatracker.ietf.org/doc/html/rfc6143)
+
+### 12.2 Connection Flow
+
+The browser does not connect directly to the AMT device. Instead, MPS acts as a relay — the browser opens a WebSocket to MPS, and MPS bridges it to the device's CIRA channel:
+
+```mermaid
+sequenceDiagram
+    participant Browser as Browser<br/>(ui-toolkit)
+    participant MPS as MPS<br/>(WebSocket relay)
+    participant AMT as AMT Device<br/>(port 16994)
+
+    Browser->>MPS: WebSocket UPGRADE<br/>/relay/webrelay.ashx?host={uuid}&port=16994&mode=kvm
+    MPS->>MPS: Verify JWT token
+    MPS->>MPS: Look up device in connected devices map
+    MPS->>AMT: Open CIRA channel to port 16994
+
+    Note over Browser,AMT: AMT Redirection Protocol Handshake
+    Browser->>MPS: StartRedirectionSession (0x10)<br/>+ protocol type (SOL/KVM/IDER)
+    MPS->>AMT: Forward bytes
+    AMT->>MPS: StartRedirectionSessionReply (0x11)
+    MPS->>Browser: Forward bytes
+
+    Note over Browser,AMT: Digest Authentication (handled by MPS interceptor)
+    AMT->>MPS: AuthenticateSession (challenge)
+    MPS->>MPS: RedirectInterceptor injects<br/>device credentials from Vault
+    MPS->>AMT: AuthenticateSession (response)
+    AMT->>MPS: AuthenticateSessionReply (success)
+    MPS->>Browser: Forward success
+
+    Note over Browser,AMT: Protocol-specific data flows directly
+    Browser->>AMT: RFB / SOL / IDER data (relayed through MPS)
+    AMT->>Browser: Screen updates / serial output / disk reads (relayed through MPS)
+```
+
+Key detail: **The browser never handles AMT credentials.** MPS's `RedirectInterceptor` intercepts the authentication challenge and responds with the device password from Vault, then passes the success back to the browser. After authentication, MPS enters "direct relay mode" — it just forwards bytes in both directions.
+
+### 12.3 KVM (Remote Desktop)
+
+KVM uses the **RFB (Remote Framebuffer) protocol version 3.8** — the same protocol used by VNC. After the AMT redirection handshake and authentication, the connection transitions into standard RFB:
+
+**RFB Handshake:**
+1. AMT sends `RFB 003.008\n` (server version)
+2. Client responds `RFB 003.008\n` (client version)
+3. Security negotiation (type "None" — already authenticated via redirection)
+4. Server init — sends framebuffer dimensions, pixel format, desktop name
+
+**Data flow after handshake:**
+- **Server → Client**: Framebuffer updates (Raw or ZRLE encoding)
+- **Client → Server**: Key events, pointer (mouse) events, framebuffer update requests
+
+**Encoding support:**
+| Encoding | ID | Description |
+|----------|----|-------------|
+| Raw | 0 | Uncompressed pixel data (simple, higher bandwidth) |
+| ZRLE | 16 | Zlib-compressed Run-Length Encoding (lower bandwidth) |
+| Desktop Size | -223 | Pseudo-encoding for screen resize notification |
+
+### 12.4 SOL (Remote Serial Console)
+
+SOL provides access to the device's serial port over the network. After the AMT redirection handshake, raw serial data flows in both directions:
+
+- **AMT → Browser**: Serial output bytes (ASCII, translated to Unicode for display)
+- **Browser → AMT**: Keyboard input bytes
+
+The terminal is rendered using **xterm.js** in the browser. The `TerminalDataProcessor` handles character encoding translation (extended ASCII → Unicode) before passing data to xterm.
+
+**Use cases:**
+- BIOS/UEFI configuration before OS boots
+- OS installation (text-mode installers)
+- System recovery when OS is unresponsive
+- Headless server management
+
+### 12.5 IDER (Remote Boot Media)
+
+IDER allows mounting local ISO or floppy disk images to the remote device as virtual USB storage. The device sees these as physically attached drives and can boot from them.
+
+**Protocol flow after handshake:**
+1. Client sends `OPEN_SESSION` with timeout and heartbeat parameters
+2. AMT responds with firmware version, buffer sizes, protocol info
+3. Client sends `DISABLE_ENABLE_FEATURES` to register virtual floppy and/or CD-ROM
+4. AMT issues `COMMAND_WRITTEN` requests (SCSI-like commands: READ, MODE_SENSE, etc.)
+5. Client reads sectors from the local file and sends `DATA_FROM_HOST` responses
+
+**Command types handled:**
+| Command | Purpose |
+|---------|---------|
+| `OPEN_SESSION` / `CLOSE` | Session lifecycle |
+| `KEEPALIVE_PING` / `PONG` | Connection heartbeat |
+| `RESET_OCCURRED` | Device reset notification |
+| `COMMAND_WRITTEN` | SCSI read/write/inquiry from AMT |
+| `DATA_FROM_HOST` | Sector data sent to AMT |
+| `HEARTBEAT` | Periodic heartbeat |
+
+**Use cases:**
+- Remote OS installation from ISO
+- Boot into diagnostic/recovery tools
+- Firmware update from bootable media
+
+### 12.6 Implementation Architecture
+
+The implementation is split across three packages:
+
+```mermaid
+graph TB
+    subgraph Core["ui-toolkit (core library)"]
+        Redirector["AMTRedirector<br/>WebSocket connection,<br/>AMT redirection protocol,<br/>digest auth handshake"]
+        KvmRedir["AMTKvmDataRedirector<br/>extends AMTRedirector<br/>for KVM data routing"]
+        Desktop["AMTDesktop<br/>Canvas rendering,<br/>RFB framebuffer updates,<br/>mouse/keyboard encoding"]
+        RFB["RFBStateProcessors/<br/>Handshake, SecurityOptions,<br/>ServerInit, Encoding"]
+        Terminal["AmtTerminal<br/>Serial data handling,<br/>ASCII-to-Unicode mapping"]
+        TermProc["TerminalDataProcessor<br/>Processes serial bytes<br/>for xterm.js display"]
+        IDER["AMTIDER<br/>IDE redirection protocol,<br/>sector read/write handling"]
+        IDERProc["IDERDataProcessor<br/>SCSI command interpretation,<br/>file I/O coordination"]
+    end
+
+    subgraph React["ui-toolkit-react"]
+        RKVM["KVM component<br/>(canvas + mouse/keyboard)"]
+        RSOL["Sol component<br/>(xterm.js terminal)"]
+        RIDER["IDER component<br/>(headless, file mount)"]
+    end
+
+    subgraph Angular["ui-toolkit-angular"]
+        AKVM["KVMComponent<br/>(canvas + mouse/keyboard)"]
+        ASOL["SolComponent<br/>(xterm.js terminal)"]
+        AIDER["IderComponent<br/>(headless, file mount)"]
+    end
+
+    RKVM --> KvmRedir
+    RKVM --> Desktop
+    RSOL --> Redirector
+    RSOL --> Terminal
+    RSOL --> TermProc
+    RIDER --> Redirector
+    RIDER --> IDER
+
+    AKVM --> KvmRedir
+    AKVM --> Desktop
+    ASOL --> Redirector
+    ASOL --> Terminal
+    ASOL --> TermProc
+    AIDER --> Redirector
+    AIDER --> IDER
+
+    KvmRedir --> Redirector
+    Desktop --> RFB
+    IDER --> IDERProc
+
+    style Core fill:#E3F2FD,color:#000
+    style React fill:#E8F5E9,color:#000
+    style Angular fill:#FFF3E0,color:#000
+```
+
+**Package roles:**
+| Package | Role |
+|---------|------|
+| `ui-toolkit` | Core protocol implementations — framework-agnostic TypeScript classes that handle WebSocket connections, AMT redirection protocol, RFB rendering, serial processing, and IDER disk I/O |
+| `ui-toolkit-react` | React components (`KVM`, `Sol`, `IDER`) that wrap the core classes with React lifecycle, state management, and JSX rendering |
+| `ui-toolkit-angular` | Angular components (`KVMComponent`, `SolComponent`, `IderComponent`) that wrap the core classes with Angular lifecycle hooks, signals, and templates |
+
+### 12.7 WebSocket URL Format
+
+The browser connects to MPS using this WebSocket URL pattern:
+
+```
+wss://{mps-server}/relay/webrelay.ashx?p=2&host={device-uuid}&port=16994&tls=0&tls1only=0&mode={kvm|sol|ider}
+```
+
+| Parameter | Value | Purpose |
+|-----------|-------|---------|
+| `p` | `2` | Indicates redirection session (vs. other relay types) |
+| `host` | Device UUID | Identifies which connected device to relay to |
+| `port` | `16994` | AMT redirection port |
+| `tls` | `0` or `1` | Whether to use TLS on the CIRA channel to AMT |
+| `tls1only` | `0` or `1` | Restrict to TLS 1.0 only |
+| `mode` | `kvm`, `sol`, or `ider` | Which redirection service (used for connection tracking) |
+
+The JWT auth token is passed as the WebSocket subprotocol during the upgrade handshake.
+
+---
+
+## 13. Data Storage: Vault vs Database
+
+### 13.1 What Goes Where
 
 | Data Type | Storage | Path / Table | Why |
 |-----------|---------|-------------|-----|
@@ -1659,7 +1855,7 @@ graph LR
 | **Wireless configs** | PostgreSQL (rpsdb) | `wirelessconfigs` table | SSID, auth method, encryption |
 | **802.1x configs** | PostgreSQL (rpsdb) | `ieee8021xconfigs` table | EAP type, CA cert references |
 
-### 12.2 Design Principle
+### 13.2 Design Principle
 
 **Secrets (passwords, private keys, certificates with keys) go to Vault. Everything else goes to PostgreSQL.**
 
@@ -1671,11 +1867,11 @@ This separation ensures:
 
 ---
 
-## 13. Production Integration Guide
+## 14. Production Integration Guide
 
 > **DMT is designed as a toolkit for ISVs to integrate into their existing platforms — not as a standalone production system.** The reference `docker-compose.yml`, sample configurations, and Sample Web UI are provided to demonstrate how the components work together and to accelerate development. ISVs are expected to leverage their existing infrastructure (container orchestration, databases, secret stores, API gateways, identity providers) and deploy DMT services into their existing clusters. You are the expert on your production environment — the guidance below identifies integration points, not prescriptions.
 
-### 13.1 Infrastructure Replacements
+### 14.1 Infrastructure Replacements
 
 The docker-compose reference deployment includes supporting services (PostgreSQL, Vault, Kong) for convenience. In production, replace these with your existing enterprise equivalents:
 
@@ -1684,16 +1880,16 @@ The docker-compose reference deployment includes supporting services (PostgreSQL
 | **PostgreSQL** | Your existing cloud-hosted database service (Azure SQL, AWS RDS, Cloud SQL, etc.) | Configure `MPS_DB_*` and `RPS_DB_*` environment variables to point to your database. MPS and RPS use standard PostgreSQL-compatible connections. |
 | **Vault** | Your existing key vault service (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault Enterprise, etc.) | Configure the `SECRETS_PATH` environment variable and implement the `ISecretManagerService` interface for your provider. |
 | **Kong** | Your existing API gateway (Azure API Management, AWS API Gateway, Nginx, Envoy, etc.) | Route `/mps/` and `/rps/` prefixes to the respective services. Apply JWT validation and rate limiting at your gateway layer. |
-| **Docker Compose** | Your existing container orchestration (Kubernetes, ECS, AKS, EKS, GKE, Nomad, etc.) | Deploy MPS, RPS, and MPS-Router as containers/pods in your cluster. The `kubernetes/charts/` directory provides Helm chart references. |
+| **Docker Compose** | Your existing container orchestration (Kubernetes, ECS, AKS, EKS, GKE, Nomad, etc.) | Deploy MPS, RPS, and MPS-Router as containers/pods in your cluster. See [Kubernetes deployment guide](https://device-management-toolkit.github.io/docs/2.36/Tutorials/Scaling/Kubernetes/deployingk8s/). The `kubernetes/charts/` directory provides Helm chart references. |
 
-### 13.2 Authentication & Authorization
+### 14.2 Authentication & Authorization
 
 DMT's reference deployment uses Kong JWT for API authentication. In production, integrate with your existing identity provider:
 
 - **API Authentication**: Configure your API gateway or middleware to validate tokens from your IdP (Active Directory, Okta, Auth0, Keycloak, etc.) on all MPS and RPS API routes
 - **Authorization/RBAC**: Implement role-based access control at your middleware or gateway layer — DMT APIs accept authorized requests and do not enforce roles internally
 
-### 13.3 Multi-Tenancy
+### 14.3 Multi-Tenancy
 
 If deploying in a multi-tenant environment:
 
@@ -1701,7 +1897,7 @@ If deploying in a multi-tenant environment:
 2. **Tenant isolation** — MPS and RPS use `tenantId` to scope all database queries and Vault paths, ensuring tenants cannot access each other's devices or configurations
 3. **Build custom image** — Add your modified middleware file to the MPS/RPS Docker images at build time
 
-### 13.4 RPC-Go Integration
+### 14.4 RPC-Go Integration
 
 RPC-Go is designed to be embedded into your existing device management agent or deployed alongside it:
 
@@ -1709,7 +1905,7 @@ RPC-Go is designed to be embedded into your existing device management agent or 
 - **As a library** — Import RPC-Go packages directly into your Go-based agent (the `pkg/` and `internal/` packages are structured for reuse)
 - **Agent distribution** — Bundle the `rpc` binary with your agent installer and invoke it during device onboarding workflows
 
-### 13.5 UI Integration
+### 14.5 UI Integration
 
 The **Sample Web UI** is a reference implementation and demo — not intended for direct production use. For production, embed the DMT ui-toolkit components into your existing management console:
 
@@ -1740,7 +1936,7 @@ graph TB
     style APIs fill:#008080,color:#fff
 ```
 
-### 13.6 Deployment Topology
+### 14.6 Deployment Topology
 
 Deploy DMT services as pods/containers in your existing cluster rather than standing up a separate environment:
 
@@ -1773,7 +1969,7 @@ graph TB
     style ExistingInfra fill:#F5F5F5,color:#000
 ```
 
-### 13.7 Summary Checklist
+### 14.7 Summary Checklist
 
 | Integration Point | Action |
 |------------------|--------|
@@ -1788,9 +1984,9 @@ graph TB
 
 ---
 
-## 14. Security Architecture
+## 15. Security Architecture
 
-### 14.1 Authentication Layers
+### 15.1 Authentication Layers
 
 | Layer | Mechanism | Details |
 |-------|-----------|---------|
@@ -1802,7 +1998,7 @@ graph TB
 | **Services → Vault** | Vault Token | Dev token for development, AppRole/Kubernetes auth for production |
 | **Services → PostgreSQL** | Username/Password | Via connection string |
 
-### 14.2 TLS Certificates
+### 15.2 TLS Certificates
 
 The system uses **four certificates** for different purposes:
 
@@ -1868,9 +2064,9 @@ flowchart TB
 
 ---
 
-## 15. Appendix: Port & Protocol Reference
+## 16. Appendix: Port & Protocol Reference
 
-### 15.1 Cloud Services
+### 16.1 Cloud Services
 
 | Service | Port | Protocol | Direction | Purpose |
 |---------|------|----------|-----------|---------|
@@ -1884,7 +2080,7 @@ flowchart TB
 | Vault | 8200 | HTTP | Internal | Secrets management |
 | Web UI | 80 | HTTP | Internal (via Kong) | Management console |
 
-### 15.2 AMT Device Ports (tunneled through CIRA or accessed locally)
+### 16.2 AMT Device Ports (tunneled through CIRA or accessed locally)
 
 | Port | Protocol | Service | Used By |
 |------|----------|---------|---------|
@@ -1921,3 +2117,16 @@ flowchart TB
 | **LSA** | Local System Account — AMT-provided credentials for local WSMAN access |
 | **ODCA** | On-Die Certificate Authority — factory-installed certificate authority in AMT firmware, used for initial TLS verification of genuine Intel hardware |
 | **E2E TLS** | End-to-End TLS — RPS performs TLS handshake directly with AMT through RPC-Go as a byte relay |
+
+---
+
+## References
+
+| Resource | Link |
+|----------|------|
+| DMT Documentation | https://device-management-toolkit.github.io/docs/2.36/ |
+| MPS REST API | https://device-management-toolkit.github.io/docs/2.36/APIs/indexMPS/ |
+| RPS REST API | https://device-management-toolkit.github.io/docs/2.36/APIs/indexRPS/ |
+| Kubernetes Deployment Guide | https://device-management-toolkit.github.io/docs/2.36/Tutorials/Scaling/Kubernetes/deployingk8s/ |
+| RFB Protocol 3.8 (RFC 6143) | https://datatracker.ietf.org/doc/html/rfc6143 |
+| Intel AMT Port Forwarding Protocol | https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/HTMLDocuments/MPSDocuments/Intel%20AMT%20Port%20Forwarding%20Protocol%20Reference%20Manual.pdf |
