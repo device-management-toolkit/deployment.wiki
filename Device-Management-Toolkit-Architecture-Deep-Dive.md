@@ -102,7 +102,7 @@ The enterprise model replaces MPS/RPS/Router with a single **Console** binary (G
 
 ### 2.1 Component Map
 
-DMT is composed of the following core microservices, deployed as Docker containers orchestrated via `docker-compose.yml`:
+DMT Cloud deployment is composed of the following core microservices, deployable via Kubernetes (EKS, AKS) for production or Docker Compose for quick setups:
 
 ```mermaid
 graph TB
