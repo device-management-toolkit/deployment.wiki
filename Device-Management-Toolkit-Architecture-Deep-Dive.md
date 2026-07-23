@@ -1,5 +1,8 @@
-A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
+# Device Management Toolkit (DMT) — Architecture Deep Dive
 
+> A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
+
+---
 
 ## Table of Contents
 
@@ -20,6 +23,7 @@ A comprehensive technical guide covering microservice deployment, device lifecyc
 15. [Security Architecture](#15-security-architecture)
 16. [Appendix: Port & Protocol Reference](#16-appendix-port--protocol-reference)
 
+---
 
 ## 1. Deployment Models & Component Overview
 
@@ -97,6 +101,40 @@ flowchart TB
 ```
 
 The enterprise model replaces MPS/RPS/Router with a single **Console** binary (Go) that manages devices directly on the LAN. No CIRA tunnel needed — Console communicates with AMT over local WSMAN (ports 16992/16993) using `go-wsman-messages`.
+
+### 1.4 Future Direction
+
+- Replace MPS with Console in cloud deployment
+- Enterprise Assistant replacement or maintenance
+
+```mermaid
+flowchart TB
+
+    Cloud["Cloud Deployment"]
+
+    Cloud --> MPSRouter["MPS Router"]
+    Cloud --> MPS["MPS"]
+    Cloud --> RPS["RPS"]
+    Cloud --> RPC["RPC-Go"]
+    Cloud --> Console["Console (Future Direction)"]
+
+    Cloud --> SWUI["Sample Web UI"]
+
+    SWUI --> UITAngular["UI Toolkit Angular"]
+    UITAngular --> UIT["UI Toolkit"]
+
+    MPS --> WSMAN["WSMAN-Messages"]
+    RPS --> WSMAN
+
+    RPC --> GoWSMAN["Go-WSMAN-Messages"]
+    Console --> GoWSMAN
+
+    MPS -. "Future Transition" .-> Console
+
+   Cloud --> EA["Enterprise Assistant"]
+```
+
+---
 
 ## 2. System Overview & Deployment Architecture
 
@@ -208,15 +246,15 @@ graph LR
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
-| **443** | HTTPS | Client / Browser | Kong | All API calls, WebSocket relay, UI |
-| **443** | WSS | RPC-Go (OS) | Kong → RPS :8080 | Activation/deactivation via `/activate`, `/deactivate` routes (**not authenticated**) |
-| **4433** | TLS + APF | Intel AMT (firmware) | Kong → MPS | Persistent CIRA connection — Kong opens :4433 and forwards TCP to MPS |
+| **443** | HTTPS | Client / Browser | Kong | All API calls, WebSocket relay, UI — **Kong terminates TLS** |
+| **443** | WSS | RPC-Go (OS) | Kong → RPS :8080 | Activation/deactivation via `/activate`, `/deactivate` — **Kong terminates TLS** |
+| **4433** | TLS + APF | Intel AMT (firmware) | Kong → MPS | Persistent CIRA connection — **Kong passes TCP through, MPS handles TLS** |
 
 #### API Gateway → Services
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
-| **4433** | TCP passthrough | Kong | MPS | Forward CIRA TLS connections as-is to MPS |
+| **4433** | TCP passthrough | Kong | MPS | Forward CIRA TLS connections as-is — **MPS handles TLS termination** |
 | **8003** | HTTP | Kong | MPS Router | Route device-specific API requests to correct MPS instance |
 | **3000** | HTTP | Kong | MPS | Auth endpoints (`/mps/login`), WebSocket relay (`/mps/ws/*`) |
 | **8081** | HTTP | Kong | RPS | Profile/config management API (`/rps/*`) |
@@ -230,7 +268,7 @@ graph LR
 | **3000** | HTTP | MPS Router | MPS | Forward device-affinity routed requests |
 | **3000** | HTTP | RPS | MPS | Register device after activation (`POST /api/v1/devices`) |
 
-#### Services → Database or Secret Store
+#### Services → Infrastructure Dependencies
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
@@ -239,7 +277,7 @@ graph LR
 | **8200** | HTTP | MPS | Vault | Device MPS passwords, AMT credentials |
 | **8200** | HTTP | RPS | Vault | Provisioning certs, device passwords |
 
-#### On the Device
+#### Device (On-Box)
 
 | Port | Protocol | From | To | Purpose |
 |------|----------|------|----|---------|
@@ -383,58 +421,152 @@ Three MEI client GUIDs are used:
 
 ## 5. RPC-Go to RPS Communication
 
-### 5.1 Connection & Authentication
+### 5.1 Connection & Security Model
 
-> **⚠️ Important: The RPC-Go to RPS WebSocket path is currently NOT authenticated.** RPC-Go connects to RPS over a plain WebSocket with no API key validation or mutual TLS. Security relies on network-level controls (e.g., Kong TLS termination, network segmentation).
+RPC-Go connects to RPS over a **secure WebSocket (WSS)** through Kong on port **443**. The connection path is:
 
-### 5.2 RPC-Go to RPS Message Flow
+```
+RPC-Go → WSS :443 → Kong (TLS termination) → WS :8080 → RPS
+```
+
+**Authentication model:** The WebSocket path itself does not use API key or mutual TLS authentication. The design assumption is that ISVs already have their own agent deployed on the device — the device is considered trusted by virtue of being enrolled in the ISV's management platform.
+
+**TLS certificate verification (`-n` flag):**
+
+| Flag | Behavior | Use Case |
+|------|----------|----------|
+| **Without `-n`** | RPC-Go verifies Kong's TLS certificate against system trust store | Production — ISV provides a valid certificate on Kong |
+| **With `-n`** | RPC-Go skips certificate verification (`InsecureSkipVerify=true`) | Reference/dev setup — Kong uses a self-signed certificate |
+
+> **Note for ISVs:** The reference deployment uses `-n` because Kong ships with a self-signed certificate. In production, replace Kong's certificate with your own CA-signed certificate and remove the `-n` flag. See Kong documentation for configuring custom certificates.
+
+### 5.2 E2E TLS Tunnel (`--tls-tunnel` flag)
+
+For AMT devices versions 11–18, RPC-Go supports an **end-to-end TLS tunnel** between RPS and AMT firmware. When enabled, RPS establishes a TLS session with AMT through the WebSocket, with RPC-Go acting as a transparent relay for encrypted bytes.
+
+```mermaid
+sequenceDiagram
+    participant RPS as RPS
+    participant RPC as RPC-Go
+    participant AMT as AMT Firmware
+
+    Note over RPS,AMT: --tls-tunnel enabled
+
+    RPS->>RPC: {method: "tls_data", payload: base64(TLS ClientHello)}
+    RPC->>AMT: Forward TLS bytes to LMS :16993
+    AMT-->>RPC: TLS ServerHello + handshake
+    RPC-->>RPS: {method: "tls_data", payload: base64(TLS response)}
+
+    Note over RPS,AMT: TLS session established end-to-end
+
+    loop WSMAN over TLS tunnel
+        RPS->>RPC: {method: "tls_data", payload: base64(encrypted WSMAN)}
+        RPC->>AMT: Forward encrypted bytes
+        AMT-->>RPC: Encrypted WSMAN response
+        RPC-->>RPS: {method: "tls_data", payload: base64(response)}
+    end
+```
+
+| Flag | Behavior |
+|------|----------|
+| **Without `--tls-tunnel`** | WSMAN commands sent in plaintext over LMS (port 16992). Only works on AMT 18 and below. |
+| **With `--tls-tunnel`** | RPS negotiates TLS directly with AMT (port 16993). RPC-Go relays `tls_data` messages. Recommended for AMT 11–18. |
+| **AMT 19+** | TLS is enforced by AMT firmware for local connections — the TLS tunnel is used automatically regardless of the flag. |
+
+> **Deprecation notice:** With RPC-Go v3 (planned before end of 2025), `--tls-tunnel` will be enabled by default and non-TLS local connections will be deprecated.
+
+### 5.3 RPC-Go to RPS Message Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant RPC as RPC-Go<br/>(Device)
-    participant Kong as Kong<br/>(WSS termination)
-    participant RPS as RPS<br/>(Cloud)
+    participant Kong as Kong<br/>(:443 TLS termination)
+    participant RPS as RPS<br/>(:8080 WebSocket)
     participant AMT as AMT Firmware<br/>(via LMS)
 
-    Note over RPC: Gather from MEI:<br/>UUID, version, SKU,<br/>cert hashes, LSA creds,<br/>TLS enforcement status
+    Note over RPC: Gather from MEI:<br/>UUID, version, SKU,<br/>cert hashes, control mode,<br/>TLS enforcement status
 
-    RPC->>Kong: Open WSS connection (no API key)
-    Kong->>RPS: Forward WS connection
+    RPC->>Kong: WSS :443 /activate
+    Kong->>RPS: WS :8080
 
-    RPC->>Kong: JSON activate message
-    Kong->>RPS: Forward JSON activate message
+    RPC->>Kong: JSON activation message
+    Kong->>RPS: Forward
 
-    Note right of RPS: method: "activation"<br/>payload.uuid, payload.ver<br/>payload.certHashes[]<br/>payload.tlsEnforced<br/>payload.profile
-
-    RPS->>RPS: Resolve profile, start XState machine
+    Note right of RPS: Parse message, resolve<br/>profile, start XState machine
 
     loop WSMAN round-trips (dozens)
-        RPS->>Kong: JSON response (base64 WSMAN HTTP)
+        RPS->>Kong: JSON {method:"wsman", payload: base64(WSMAN HTTP)}
         Kong->>RPC: Forward over WSS
-        RPC->>AMT: Decode base64, forward to LMS
+        RPC->>AMT: Decode base64 → forward to LMS :16992
         AMT-->>RPC: WSMAN HTTP response
-        RPC-->>Kong: JSON {method:"response", payload: base64}
-        Kong-->>RPS: Forward WS
+        RPC-->>Kong: JSON {method:"response", payload: base64(response)}
+        Kong-->>RPS: Forward
     end
 
-    RPS->>Kong: JSON {method:"success"}
-    Kong->>RPC: Forward success
+    RPS->>Kong: JSON {method:"success", message:"..."}
+    Kong->>RPC: Forward
     RPC->>Kong: WebSocket Close
 ```
 
-### 5.3 WebSocket Message Methods
+### 5.4 WebSocket Message Structure
+
+**Envelope (all messages):**
+
+```json
+{
+  "method": "activation",
+  "apiKey": "",
+  "appVersion": "v2.50.6",
+  "protocolVersion": "4.0.0",
+  "status": "ok",
+  "message": "",
+  "fqdn": "",
+  "payload": "<base64-encoded or JSON string>",
+  "tenantId": ""
+}
+```
+
+**Initial activation payload (decoded from `payload` field):**
+
+```json
+{
+  "ver": "16.1.2",
+  "build": "1234",
+  "sku": "16392",
+  "features": "AMT Pro",
+  "uuid": "4c4c4544-0042-3210-8030-b4c04f564433",
+  "username": "",
+  "password": "",
+  "currentMode": 0,
+  "hostname": "DEVICE-01",
+  "fqdn": "device-01.corp.local",
+  "client": "RPC",
+  "certHashes": ["e7685634...", "a4310d50..."],
+  "ipConfiguration": { "ipAddress": "192.168.1.100" },
+  "hostnameInfo": { "dnsSuffix": "corp.local" },
+  "tlsEnforced": false,
+  "tlsTunnel": false
+}
+```
+
+### 5.5 WebSocket Message Methods
 
 | Method | Direction | Purpose |
 |--------|-----------|---------|
-| `activation` / `deactivation` / `maintenance` | RPC → RPS | Initial request with device payload |
-| `response` | RPC → RPS | WSMAN HTTP response from AMT (base64) |
+| `activation` | RPC → RPS | Initial request to activate device (includes device payload) |
+| `deactivation` | RPC → RPS | Request to unprovision device |
+| `maintenance` | RPC → RPS | Sync clock, change password, update hostname, etc. |
+| `response` | RPC → RPS | WSMAN HTTP response from AMT (base64-encoded) |
+| `wsman` | RPS → RPC | WSMAN HTTP request to forward to AMT (base64-encoded) |
+| `success` | RPS → RPC | Operation completed successfully |
+| `error` | RPS → RPC | Operation failed with error message |
 | `tls_data` | Both | Raw TLS bytes for E2E TLS tunnel (base64) |
-| `port_switch` | RPS → RPC | Instruct RPC to reconnect LMS to different port |
+| `port_switch` | RPS → RPC | Instruct RPC to reconnect LMS to different port (e.g., 16992→16993) |
 | `port_switch_ack` | RPC → RPS | Confirm port switch completed |
 | `connection_reset` | RPC → RPS | LMS connection died, RPS should re-establish state |
 
-### 5.4 RPC as Proxy vs Orchestrator
+### 5.6 RPC as Proxy vs Orchestrator
 
 | Mode | How It Works |
 |------|-------------|
