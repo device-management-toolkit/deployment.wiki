@@ -301,22 +301,6 @@ Two separate PostgreSQL databases share the same server:
 
 **Purpose:** Routes API requests to the correct MPS instance in multi-instance deployments. See [Section 8](#8-mps-router-scaled-deployment--device-affinity) for the detailed scaling mechanism.
 
-### 3.4 Kong API Gateway
-
-**Purpose:** External HTTPS entry point with JWT authentication and route management.
-
-| Route | Target Service | Purpose |
-|-------|---------------|---------|
-| `/mps/*` | MPS Router :8003 | Device management API |
-| `/mps/login/*` | MPS :3000 | Authentication (JWT token issuance) |
-| `/mps/ws/relay/*` | MPS :3000 | KVM/SOL/IDER WebSocket relay |
-| `/rps/*` | RPS :8081 | Profile/config management API |
-| `/activate`, `/deactivate`, `/maintenance` | RPS :8080 | WebSocket for RPC clients |
-| `/vault/*` | Vault :8200 | Secret management |
-| `/` | Web UI :80 | Sample management console |
-
----
-
 ## 4. How RPC Operates Internally on the Device
 
 ### 4.1 Architecture on the Device
