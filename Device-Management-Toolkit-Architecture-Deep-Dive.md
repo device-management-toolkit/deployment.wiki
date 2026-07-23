@@ -135,20 +135,20 @@ graph TB
     end
 
     Client -->|HTTPS :443| Kong
+    RPC -->|"WSS :443 /activate"| Kong
+    AMT ==>|"TLS :4433 (CIRA)"| Kong
     Kong -->|/mps/*| Router
     Kong -->|/mps/login, /mps/ws/*| MPS
     Kong -->|/rps/*| RPS
     Kong -->|/activate, /deactivate| RPS
     Kong -->|/| WebUI
+    Kong ==>|":4433 TCP passthrough"| MPS
     Router -->|Route to correct instance| MPS
     RPS -->|POST /api/v1/devices| MPS
     RPS --> PG
     RPS --> Vault
     MPS --> PG
     MPS --> Vault
-    AMT ==>|"TLS :4433 (CIRA)"| Kong
-    Kong ==>|":4433 TCP passthrough"| MPS
-    RPC -.->|"WSS :443 /activate"| Kong
 
     %% DMT-owned components - Blue
     style MPS fill:#1565C0,color:#fff
@@ -170,6 +170,38 @@ graph TB
     style Core fill:#E3F2FD,color:#000
     style Backing fill:#FAFAFA,color:#000
     style External fill:#FAFAFA,color:#000
+```
+
+### 2.2 Inter-Service Communication
+
+```mermaid
+graph LR
+    Client[Client / Browser] -->|":443 HTTPS"| Kong
+    RPC[RPC-Go] -.->|":443 WSS /activate"| Kong
+    AMT[Intel AMT] ==>|":4433 TLS (CIRA)"| Kong
+
+    Kong -->|":8003 HTTP"| Router[MPS Router]
+    Kong -->|":3000 HTTP"| MPS
+    Kong -->|":8081 HTTP"| RPS
+    Kong -->|":80 HTTP"| WebUI[Sample Web UI]
+    Kong ==>|":4433 TCP passthrough"| MPS
+    Router -->|":3000 HTTP"| MPS
+    RPS -->|":3000 HTTP"| MPS
+    MPS --> PG[PostgreSQL :5432]
+    RPS --> PG
+    MPS --> Vault[Vault :8200]
+    RPS --> Vault
+
+    style MPS fill:#1565C0,color:#fff
+    style RPS fill:#1976D2,color:#fff
+    style Router fill:#1E88E5,color:#fff
+    style WebUI fill:#2196F3,color:#fff
+    style RPC fill:#42A5F5,color:#fff
+    style Kong fill:#616161,color:#fff
+    style PG fill:#616161,color:#fff
+    style Vault fill:#616161,color:#fff
+    style Client fill:#616161,color:#fff
+    style AMT fill:#616161,color:#fff
 ```
 
 ### 2.2 Inter-Service Communication
