@@ -25,7 +25,7 @@ A comprehensive technical guide covering microservice deployment, device lifecyc
 DMT provides **two deployment models**: a cloud deployment (current, production-ready) and an enterprise on-premises deployment (work in progress).
 
 - **Cloud Deployment** — the `v2` branch of the `deployment` repo. Microservice-based, Docker Compose orchestrated, designed for remote management of distributed AMT devices over the internet.
-- **Enterprise Deployment** — the `main` branch of the `deployment` repo. On-premises focused, uses Console for direct LAN-based management. Work in progress.
+- **Enterprise Deployment** — On-premises focused, uses two standalone binaries: Console (server) and RPC-Go in local mode. No cloud infrastructure needed — communicates with AMT directly on the LAN.
 
 ### 1.1 Deployment Models
 
