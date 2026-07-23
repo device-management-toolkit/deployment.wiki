@@ -110,7 +110,12 @@ graph TB
         Client[API Client / Browser]
     end
 
-    subgraph Cloud["Cloud Services (Docker Compose)"]
+    subgraph Device["Client Machine (vPro/ISM)"]
+        RPC["RPC-Go<br/>(OS Layer)"]
+        AMT["Intel AMT<br/>(Firmware Layer)"]
+    end
+
+    subgraph Cloud["Cloud Services"]
         Kong["Kong API Gateway<br/>:443 HTTPS<br/>JWT · CORS · TLS termination"]
 
         subgraph Core["Core Services"]
@@ -127,22 +132,16 @@ graph TB
         WebUI["Sample Web UI<br/>nginx :80"]
     end
 
-    subgraph Device["Client Machine (vPro/ISM)"]
-        direction TB
-        RPC["RPC-Go<br/>(OS Layer)"]
-        AMT["Intel AMT<br/>(Firmware Layer)"]
-        RPC -->|"LMS (APF) :16992/16993"| AMT
-    end
-
+    RPC -->|"LMS (APF) :16992/16993"| AMT
     Client -->|HTTPS :443| Kong
     RPC -->|"WSS :443 /activate"| Kong
-    AMT ==>|"TLS :4433 (CIRA)"| Kong
+    AMT -->|"TLS :4433 (CIRA)"| Kong
     Kong -->|/mps/*| Router
     Kong -->|/mps/login, /mps/ws/*| MPS
     Kong -->|/rps/*| RPS
     Kong -->|/activate, /deactivate| RPS
     Kong -->|/| WebUI
-    Kong ==>|":4433 TCP passthrough"| MPS
+    Kong -->|":4433 TCP passthrough"| MPS
     Router -->|Route to correct instance| MPS
     RPS -->|POST /api/v1/devices| MPS
     RPS --> PG
