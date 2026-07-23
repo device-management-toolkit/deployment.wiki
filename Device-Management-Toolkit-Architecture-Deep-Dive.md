@@ -97,39 +97,6 @@ flowchart TB
 
 The enterprise model replaces MPS/RPS/Router with a single **Console** binary (Go) that manages devices directly on the LAN. No CIRA tunnel needed — Console communicates with AMT over local WSMAN (ports 16992/16993) using `go-wsman-messages`.
 
-### 1.4 Future Direction
-
-- Replace MPS with Console in cloud deployment
-- Enterprise Assistant replacement or maintenance
-
-```mermaid
-flowchart TB
-
-    Cloud["Cloud Deployment"]
-
-    Cloud --> MPSRouter["MPS Router"]
-    Cloud --> MPS["MPS"]
-    Cloud --> RPS["RPS"]
-    Cloud --> RPC["RPC-Go"]
-    Cloud --> Console["Console (Future Direction)"]
-
-    Cloud --> SWUI["Sample Web UI"]
-
-    SWUI --> UITAngular["UI Toolkit Angular"]
-    UITAngular --> UIT["UI Toolkit"]
-
-    MPS --> WSMAN["WSMAN-Messages"]
-    RPS --> WSMAN
-
-    RPC --> GoWSMAN["Go-WSMAN-Messages"]
-    Console --> GoWSMAN
-
-    MPS -. "Future Transition" .-> Console
-
-   Cloud --> EA["Enterprise Assistant"]
-```
-
----
 
 ## 2. System Overview & Deployment Architecture
 
@@ -453,8 +420,6 @@ Three MEI client GUIDs are used:
 | **PTHI** | `{12F80028-...}` | Primary provisioning commands |
 | **LME** | `{6733A4DB-...}` | Local Manageability Engine (APF protocol for WSMAN) |
 | **Watchdog** | `{05B79A6F-...}` | AMT operational state, TLS enforcement check |
-
----
 
 ## 5. RPC-Go to RPS Communication
 
@@ -1312,8 +1277,6 @@ When a device disconnects or an MPS instance shuts down:
 4. If ungraceful shutdown, stale entries remain until the device reconnects to a healthy instance
 5. When the device's CIRA reconnect lands on a new instance, `handleDeviceConnect()` updates `mpsInstance` to the new instance name
 
----
-
 ## 9. Command Execution: API Request to Device Action
 
 ### 9.1 Where WSMAN XML Is Built
@@ -1826,8 +1789,6 @@ wss://{mps-server}/relay/webrelay.ashx?p=2&host={device-uuid}&port=16994&tls=0&t
 
 The JWT auth token is passed as the WebSocket subprotocol during the upgrade handshake.
 
----
-
 ## 13. Data Storage: Vault vs Database
 
 ### 13.1 What Goes Where
@@ -1860,7 +1821,6 @@ This separation ensures:
 - PostgreSQL handles relational queries (device filtering, profile lookups, joins)
 - In production, Vault should use proper authentication (AppRole, Kubernetes auth) instead of dev tokens
 
----
 
 ## 14. Production Integration Guide
 
@@ -1977,8 +1937,6 @@ graph TB
 | RPC-Go | Integrate into your device agent (subprocess or library) |
 | UI | Embed ui-toolkit-react or ui-toolkit-angular in your console |
 
----
-
 ## 15. Security Architecture
 
 ### 15.1 Authentication Layers
@@ -2057,8 +2015,6 @@ flowchart TB
 | **Signed by** | MPS Root CA private key (from Vault) |
 | **Flow** | AMT generates key pair → RPS creates leaf cert (CN=`AMT-{hostname}`) signed by MPS Root CA → added to AMT via `AddCertificate` → `TLSCredentialContext` created |
 
----
-
 ## 16. Appendix: Port & Protocol Reference
 
 ### 16.1 Cloud Services
@@ -2085,7 +2041,6 @@ flowchart TB
 | **16995** | TCP | SOL | Serial Over LAN |
 | **16996** | TCP | IDER | IDE Redirection (boot media) |
 
----
 
 ## Glossary
 
@@ -2113,7 +2068,6 @@ flowchart TB
 | **ODCA** | On-Die Certificate Authority — factory-installed certificate authority in AMT firmware, used for initial TLS verification of genuine Intel hardware |
 | **E2E TLS** | End-to-End TLS — RPS performs TLS handshake directly with AMT through RPC-Go as a byte relay |
 
----
 
 ## References
 
