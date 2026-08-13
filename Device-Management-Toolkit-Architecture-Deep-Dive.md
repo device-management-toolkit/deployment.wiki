@@ -1003,7 +1003,7 @@ stateDiagram-v2
         ProfileResolution --> WSMANActivation: ACM or CCM
         WSMANActivation --> SaveCredentials: To Vault
         SaveCredentials --> RegisterDevice: POST /api/v1/devices to MPS
-        RegisterDevice --> ConfigureCIRA: WSMAN: AddMPS, PolicyRules
+        RegisterDevice --> ConfigureCIRA: WSMAN AddMPS, PolicyRules
         ConfigureCIRA --> [*]
     }
 ```
@@ -1941,24 +1941,30 @@ The system uses **four certificates** for different purposes:
 ```mermaid
 flowchart TB
     subgraph Vault["Vault (MPSCerts)"]
-        VRoot["Root CA + key"]
-        VLeaf["MPS leaf cert + key"]
+        VRoot["C3: MPS Root CA + key"]
+        VLeaf["C3: MPS Server TLS Certificate"]
+    end
+
+    subgraph RPSDomain["RPS Domain Configuration"]
+        ProvPFX["C2: Provisioning PFX + private key"]
     end
 
     subgraph AMTDevice["AMT Firmware"]
-        AMTTrust["Trusted Root: MPS Root CA"]
-        AMTE2E["E2E TLS Leaf Cert"]
+        AMTTrust["C3: Trusted MPS Root CA"]
+        AMTE2E["C4: AMT Device TLS Certificate"]
+        AMTProvTrust["C2: Trusted provisioning CA hash"]
     end
 
-    User["User/Admin"] -->|"creates & uploads"| Vault
-    MPS -->|"reads on startup"| Vault
-    RPS -->|"reads Root CA key"| Vault
-    RPS -->|"adds Root CA as trusted root"| AMTTrust
-    RPS -->|"signs & adds E2E leaf cert"| AMTE2E
-
-    style User fill:#616161,color:#fff
-    style MPS fill:#1565C0,color:#fff
-    style RPS fill:#1976D2,color:#fff
+    User["User/Admin"] -.->|"uploads C2"| ProvPFX
+    User -.->|"uploads C3"| VRoot
+    MPS -->|"loads C3"| VLeaf
+    RPS -.->|"reads C2"| ProvPFX
+    RPS -.->|"checks C2 trust"| AMTProvTrust
+    RPS -.->|"reads C3"| VRoot
+    RPS -.->|"installs C3"| AMTTrust
+    RPS -->|"issues C4"| AMTE2E
+    MPS -->|"presents C3"| AMTTrust
+    MPS -->|"validates C4"| AMTE2E
 ```
 
 #### Certificate 1: Kong TLS Certificate (port 443)
@@ -1966,37 +1972,41 @@ flowchart TB
 | Aspect | Details |
 |--------|---------|
 | **Purpose** | Presented to clients on :443 (browsers, RPC-Go) |
-| **Reference** | Self-signed (why `-n` is needed) |
-| **Production** | ISV replaces with their own CA-signed cert via Kong config |
+| **Certificate Source** | Self-signed in the reference deployment (why `-n` is needed) |
+| **Production Certificate Source** | ISV replaces it with a CA-signed certificate through Kong configuration |
 
 #### Certificate 2: Provisioning Certificate (ACM only)
 
 | Aspect | Details |
 |--------|---------|
 | **Purpose** | Required only for ACM activation |
-| **Source** | Purchased from supported CA (Comodo, DigiCert, Entrust, GoDaddy) |
+| **Certificate Source** | Purchased from a supported CA (Comodo, DigiCert, Entrust, GoDaddy) |
 | **Requirement** | CN must match DHCP Option 15 DNS suffix |
-| **Storage** | Uploaded to RPS as part of Domain config (PFX format) |
+| **Storage Location** | Uploaded to RPS as part of Domain configuration (PFX format) |
 | **Usage** | RPS injects cert chain into AMT via `AddNextCertInChain`, signs activation with private key |
 
-#### Certificate 3: MPS TLS Certificate (port 4433, CIRA)
+#### Certificate 3: MPS Server TLS Certificate (port 4433, CIRA)
 
 | Aspect | Details |
 |--------|---------|
 | **Purpose** | Presented by MPS to AMT devices on :4433 |
-| **Who creates it** | User creates Root CA + leaf cert and uploads to Vault at path `MPSCerts` |
-| **Vault structure** | `root_key`, `mps_tls_config.cert`, `mps_tls_config.key`, `web_tls_config.ca` |
-| **MPS behavior** | On startup, reads certs from Vault. If Vault is empty, MPS generates a self-signed set as a fallback. |
-| **How AMT trusts it** | During activation, RPS reads the Root CA from Vault and adds it to AMT as a trusted root via `AddTrustedRootCertificate` |
+| **Certificate Source** | User creates the MPS Root CA and MPS Server TLS Certificate, then uploads both to Vault at `MPSCerts` |
+| **Requirement** | Required when AMT devices use CIRA to connect to MPS on port 4433 |
+| **Storage Location** | Vault `MPSCerts`: `root_key`, `mps_tls_config.cert`, `mps_tls_config.key`, `web_tls_config.ca` |
+| **Runtime Behavior** | MPS reads the certificate material on startup. If the user has not created and uploaded the MPS Root CA and MPS Server TLS Certificate to Vault, MPS generates a self-signed fallback set. |
+| **Trust Establishment** | During activation, RPS adds the MPS Root CA to AMT with `AddTrustedRootCertificate` |
+| **Usage** | MPS presents this certificate during the AMT-to-MPS CIRA TLS handshake |
 
-#### Certificate 4: E2E TLS Leaf Certificate (device identity)
+#### Certificate 4: AMT Device TLS Certificate (port 16993)
 
 | Aspect | Details |
 |--------|---------|
-| **Purpose** | Enables AMT to serve TLS on port 16993 for E2E encrypted local communication |
-| **Who creates it** | RPS generates during TLS provisioning phase |
-| **Signed by** | MPS Root CA private key (from Vault) |
-| **Flow** | AMT generates key pair → RPS creates leaf cert (CN=`AMT-{hostname}`) signed by MPS Root CA → added to AMT via `AddCertificate` → `TLSCredentialContext` created |
+| **Purpose** | Enables E2E TLS between MPS and the AMT device for management communication on port 16993 |
+| **Certificate Source** | RPS creates it during the TLS provisioning phase from an AMT-generated key pair and certificate signing request |
+| **Requirement** | Required only when the profile and AMT platform enable E2E TLS between MPS and the AMT device |
+| **Signing Authority** | MPS Root CA private key from Vault |
+| **Provisioning Flow** | RPS creates an AMT Device TLS Certificate (CN=`AMT-{hostname}`), signs it with the MPS Root CA, adds it to AMT with `AddCertificate`, then creates a `TLSCredentialContext` |
+| **Usage** | AMT presents this certificate to MPS during E2E TLS management connections on port 16993 |
 
 ## 16. Appendix: Port & Protocol Reference
 
