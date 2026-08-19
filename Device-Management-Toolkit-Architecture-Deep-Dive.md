@@ -1837,11 +1837,14 @@ If deploying in a multi-tenant environment:
 
 ### 14.4 RPC-Go Integration
 
-RPC-Go is designed to be embedded into your existing device management agent or deployed alongside it:
+RPC-Go is designed to be embedded into your existing device management agent:
 
-- **As a subprocess** — Launch `rpc` as a child process from your agent, invoking activation/deactivation commands as needed
-- **As a library** — Import RPC-Go packages directly into your Go-based agent (the `pkg/` and `internal/` packages are structured for reuse)
-- **Agent distribution** — Bundle the `rpc` binary with your agent installer and invoke it during device onboarding workflows
+- **As a shared library (DLL/.so)** — Build RPC-Go as a C-shared library (`go build -buildmode=c-shared -o rpc.dll ./cmd/rpc` on Windows, or `librpc.so` on Linux) and integrate it into agents written in any language via FFI. See the [RPC-Go shared library build instructions](https://github.com/device-management-toolkit/rpc-go#build-library) and the [.NET integration sample](https://github.com/device-management-toolkit/rpc-go/tree/main/samples/dotnet) for a working example.
+- **Agent distribution** — Bundle the `rpc` binary (or shared library) with your agent installer and invoke it during device onboarding workflows
+
+**Authentication model:** The RPC-Go to RPS WebSocket connection itself does not carry API key or mutual TLS credentials. ISVs are expected to authenticate the device through their own agent before initiating the RPC-Go activation flow. The ISV agent establishes trust and authorization first, then connects RPC-Go to RPS over the already-authenticated session.
+
+> **note:** The RPS `/activate`, `/deactivate`, and `/maintenance` WebSocket paths are reachable without authentication in the reference deployment. ISVs **must** lock down these endpoints at the API gateway or network layer — restrict access so that only your trusted agent (running on managed devices) can reach RPS over WebSocket. Without this, any client with network access to RPS could initiate activation or deactivation flows.
 
 ### 14.5 UI Integration
 
