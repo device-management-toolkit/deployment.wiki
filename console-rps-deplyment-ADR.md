@@ -6,6 +6,9 @@ Proposal for deploying Console with existing RPS infrastructure
 ## Contents
 
 - [Abstract](#abstract)
+- [Console + RPS observations](#console--rps-observations)
+  - [Local activation](#local-activation)
+  - [Remote activation](#remote-activation)
 - [High-Level Design Decisions](#high-level-design-decisions)
 - [Detailed design by decision](#detailed-design-by-decision)
   - [1 Remote mode provisioning stays in RPS](#1-remote-mode-provisioning-stays-in-rps)
@@ -15,11 +18,35 @@ Proposal for deploying Console with existing RPS infrastructure
 
 ## Abstract
 
-A cloud deployment of Console and RPS runs both services side by side. RPS stays the provisioning orchestrator, and Console supports the RPS activation flow by serving device lifecycle APIs and managing devices once provisioned.
+A cloud deployment of Console and RPS runs both services side by side, with Console in place of MPS. RPS stays the provisioning orchestrator, and Console supports the RPS activation flow by serving device lifecycle APIs and managing devices once provisioned.
 This ADR proposes that RPS owns profiles, the two services keep separate databases and share one Vault,
 Console upserts devices and auth stays at the gateway.
 
+## Console + RPS observations
+
+Observations and what breaks when Console and RPS run together, without the decisions in this ADR.
+
+### Local activation
+
+Deployed the stack with make up, which brings up console, rps, db, vault, kong and webui. Local activation with Console works.
+
+### Remote activation
+
+Remote mode, orchestrated by RPS. Every problem below is in this path.
+
+Note: All fixes and workarounds are temporary, done only to reach the next blocker.
+
+| # | Problem | Effect | Decision |
+| --- | --- | --- | --- |
+| 1 | A profile created through Console's API is in the Sample Web UI, created through RPS's API is not listed | The UI is built "enterprise", which points to "rpsServer" at Console, so the profile list only ever reads Console's tables. Kong has no route to RPS's REST API. | [1](#1-remote-mode-provisioning-stays-in-rps) |
+| 2 | Activation from the edge node fails with "ccm_profile_cira does not match list of available AMT profiles" | The profile row is there in the shared database's profiles table. RPS joins profiles_proxyconfigs on every profile read, and Console's migrations never create that table, so the query fails with "relation profiles_proxyconfigs does not exist". RPS swallows the error and returns no profile. | [2](#2-separate-databases-shared-vault) |
+| 3 | Problem 2 fixed by creating the two missing tables at database init, activation fails with "Unknown error has occured" | RPS reads the AMT password from Vault at profiles/<name>, and only RPS's own create writes it. The profile was created on Console, which encrypts the password into its own table, so the read 404s and RPS logs "password cannot be blank". The device is only told "Unknown error has occured". | [1](#1-remote-mode-provisioning-stays-in-rps) |
+| 4 | Problem 3 worked around by seeding the Vault key, activation reports success but the device is not in the Sample Web UI | Console runs with AUTH_DISABLED=false and RPS sends no credentials, so all three POSTs to /api/v1/devices on the CIRA path — registration, CIRA registration and provisioning status — are 401 and no device row is ever created. Activation itself succeeds, and the only sign on the device is one line, "CIRA: Failed to save device to mps", followed by "Device activated successfully". | [4](#4-trust-boundary) |
+| 5 | Problem 4 fixed by setting AUTH_DISABLED=true, the same three POSTs now return 400 and the device is still not registered | RPS puts the profile's tags straight into the device payload. Its own schema declares tags as text[], but Console's migrations created the shared profiles.tags column as text, so RPS reads back the string "rps-owned, cira" and Console's DTO expects an array. The body fails to bind before the insert is reached. Console logs the 400 with no reason. | [2](#2-separate-databases-shared-vault) |
+
 ## High-Level Design Decisions
+
+These are proposals for review, not settled decisions.
 
 1. **Remote mode provisioning stays in RPS, and RPS owns profiles.** RPS keeps the activation, deactivation and maintenance state machines, and Console supports the activation flow by serving device lifecycle APIs and managing devices once provisioned.
    
@@ -46,8 +73,7 @@ Console upserts devices and auth stays at the gateway.
 
 ### 1 Remote mode provisioning stays in RPS
 
-RPS keeps activation, deactivation and maintenance. Console supports the activation flow by serving
-device lifecycle APIs and managing devices once provisioned. No change to the RPS state machines. In
+RPS keeps activation, deactivation and maintenance. No change to the RPS state machines. In
 Docker, `mps_server` is set as `RPS_MPS_SERVER=http://console:8181`.
 
 **Ownership split**
@@ -76,6 +102,10 @@ Console still exposes profile CRUD on its own tables, so it must be turned off.
 RPS holds the full profile set once it owns provisioning, so Console's own copy is not needed for reads
 either — `GET` is blocked along with the writes.
 
+Two deployment changes go with this. Kong has no route to RPS's REST API on 8081, and the Sample Web
+UI's enterprise build points both `mpsServer` and `rpsServer` at Console. Until both change, profile
+reads and writes keep going to Console, and the UI's profile pages break once Console returns 403.
+
 ### 2 Separate databases, shared Vault
 
 Console and RPS must not share a database. Both ship independent schemas for the same table names
@@ -85,9 +115,9 @@ already migrate against the same database. RPS's `init.sql` no-ops against Conso
 NOT EXISTS`, and a later Console migration fails on a duplicate column; Console's migrations never
 create `profiles_proxyconfigs`, which RPS joins on every profile read.
 
-Vault is already shared between MPS and RPS, and the namespaces don't collide. The only key Console
-needs is `devices/{guid}`, which RPS writes at activation. `MPSCerts` has no producer once MPS is gone,
-and RPS's TLS activation path reads `MPSCerts.root_key`.
+RPS and MPS already share one Vault, and the namespaces don't collide. The only key Console
+needs is `devices/{guid}`, which RPS writes at activation. With MPS replaced, `MPSCerts` has no
+producer, and RPS's TLS activation path reads `MPSCerts.root_key`.
 
 **Requirements:**
 
