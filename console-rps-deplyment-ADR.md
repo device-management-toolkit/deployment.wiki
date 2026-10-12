@@ -50,7 +50,7 @@ Note: All fixes and workarounds are temporary, done only to reach the next block
 | 2 | Activation from the edge node fails with "profile does not match list of available AMT profiles" | The profile row is there in the shared database's profiles table. RPS joins profiles_proxyconfigs on every profile read, and Console's migrations never create that table, so the query fails with "relation profiles_proxyconfigs does not exist". RPS swallows the error and returns no profile. | [3](#3-one-database-shared-vault) |
 | 3 | Problem 2 fixed by creating the two missing tables at database init, activation fails with "Unknown error has occured" | RPS reads the AMT password from Vault at profiles/<name>, and only RPS's own create writes it. The profile was created on Console, which encrypts the password into its own table, so the read 404s and RPS logs "password cannot be blank". The device is only told "Unknown error has occured". | [1](#1-console-owns-profiles-rps-orchestrates-provisioning) |
 | 4 | Problem 3 worked around by seeding the Vault key, activation reports success but the device is not in the Sample Web UI | Console runs with AUTH_DISABLED=false and RPS sends no credentials, so all three POSTs to /api/v1/devices on the CIRA path — registration, CIRA registration and provisioning status — are 401 and no device row is ever created. Activation itself succeeds, and the only sign on the device is one line, "CIRA: Failed to save device to mps", followed by "Device activated successfully". | [5](#5-trust-boundary) |
-| 5 | Problem 4 fixed by setting AUTH_DISABLED=true, the same three POSTs now return 400 and the device is still not registered | RPS puts the profile's tags straight into the device payload. Its own schema declares tags as text[], but Console's migrations created the shared profiles.tags column as text, so RPS reads back the string "rps-owned, cira" and Console's DTO expects an array. The body fails to bind before the insert is reached. Console logs the 400 with no reason. | [1](#1-console-owns-profiles-rps-orchestrates-provisioning), [3](#3-one-database-shared-vault) |
+| 5 | Problem 4 fixed by turning off Console's own API JWT check, the same three POSTs now return 400 and the device is still not registered | RPS puts the profile's tags straight into the device payload. Its own schema declares tags as text[], but Console's migrations created the shared profiles.tags column as text, so RPS reads back the string "rps-owned, cira" and Console's DTO expects an array. The body fails to bind before the insert is reached. Console logs the 400 with no reason. | [1](#1-console-owns-profiles-rps-orchestrates-provisioning), [3](#3-one-database-shared-vault) |
 
 ## High-Level Design Decisions
 
@@ -63,7 +63,7 @@ These are proposals for review, not settled decisions.
 
    Console owns devices, AMT operations and login.
 
-   RPS's own REST APIs are turned off by RPS_MODE, a new setting in RPS source. Where RPS then
+   RPS configuration CRUD routes are turned off by RPS_MODE; the health route remains. Where RPS
    reads configuration is open: Console's API (option 1) or Console's database (option 2). See
    [1](#1-console-owns-profiles-rps-orchestrates-provisioning).
 
@@ -80,8 +80,9 @@ These are proposals for review, not settled decisions.
    [4](#4-device-api-compatibility).
 
 5. **The trust boundary is the network, not the device API.** As in Cloud 2.x, auth is enforced at the
-   gateway and the service APIs behind it are not, so Console runs with auth disabled and `8181`
-   on the internal network only, never published to the host. See [5](#5-trust-boundary).
+   gateway and the service APIs behind it are not. With Console + RPS, we propose gateway-enforced
+   auth (`AUTH_GATEWAY_ENFORCED=true`, `AUTH_DISABLED=false`) and `8181` internal-only, never
+   published to the host. See [5](#5-trust-boundary).
 
 ## Detailed design by decision
 
@@ -107,13 +108,13 @@ the `rps_` prefix off env vars, the same way RPS_MPS_SERVER sets `mps_server`.
 
 **Two options for the read path**
 
-Ownership is the same in both, and in both RPS's own REST APIs under /api/v1 are turned off when
-RPS_MODE=console. They differ in where RPS reads the configuration Console owns, in which repo
+Ownership is the same in both, and in both RPS configuration CRUD routes under /api/v1 are turned
+off when RPS_MODE=console; the health route remains. They differ in where RPS reads the configuration Console owns, in which repo
 pays, and in what the two services are coupled through.
 
 | | Option 1, Console's API | Option 2, Console's database |
 | --- | --- | --- |
-| What RPS_MODE does beyond the route skip | selects a Console data provider, skips the database wait | nothing |
+| What RPS_MODE does beyond the route skip | selects the Console API provider; startup probes Console `/healthz` | nothing |
 | RPS database connection | none | to Console's database |
 | Coupled through | Console's /api/v1/admin, published and versioned | RPS's SQL, private and unversioned |
 | `proxyconfigs`, `profiles_proxyconfigs` in Console | not needed | needed, empty |
@@ -129,8 +130,9 @@ through RPS's schema, which is internal and unversioned.
 
 #### Option 1 RPS reads from Console's API
 
-RPS_MODE does three things together: turns off the routes under /api/v1, skips the database wait,
-and reads configuration from Console instead of RPS's own tables.
+With option 1, we need `RPS_MODE=console` to disable RPS configuration CRUD, select the Console API
+provider, and remove the RPS database connection. We propose retaining RPS's health route and
+probing Console `/healthz` at startup. The choice between options 1 and 2 remains open.
 
 **Reads from Console**
 
@@ -149,7 +151,7 @@ Four gaps in that read path:
 
 | # | Gap | Proposal |
 | --- | --- | --- |
-| 1 | RPS reads secrets from Vault at profiles/{name}, CIRAConfigs/{configName}, Wireless/{profileName} and certs/{domainName}, and Console writes none of them. Console stores domain certs at certs/domains/{tenantID}/{profileName}, a different path. TLS/{name} needs no producer, RPS's own tls.ts writes it | Console to write the same paths and keys on create, update and delete |
+| 1 | RPS reads `profiles/{name}`, `CIRAConfigs/{configName}`, `Wireless/{profileName}` and `certs/{domainName}`. Console's domain cert path is `certs/domains/{tenantID}/{profileName}`; RPS's TLS path `TLS/{name}` is written by RPS. | With option 1, we need Console to write the profile, CIRA and wireless secrets at RPS's expected paths and align the domain-cert path or adapt the RPS read. |
 | 2 | RPS looks a domain up by domain suffix, not by name. Console has GetDomainByDomainSuffix in the domains usecase but no route for it | Console to expose it as a route |
 | 3 | Console has no proxy config entity. Proxy is a proxydetails column on ciraconfigs, not RPS's proxyconfigs and profiles_proxyconfigs model | Console to add a proxyconfigs entity, CRUD at /api/v1/admin/proxyconfigs and a profile link table, and return proxyConfigs in the profile read. Until then RPS skips proxy configuration |
 | 4 | RPS puts the profile's tags straight into the device payload, so the profile read must return tags as an array | already satisfied — `dto.Profile.Tags` is `[]string`. The `text` column is Console's storage, not its response, so it does not surface on this path |
@@ -187,18 +189,18 @@ option 1 later costs one down-migration.
 
 ### 2 RPS supports both deployments
 
-| Deployment | RPS_MODE | RPS REST APIs | RPS database | Configuration read from |
+| Deployment | RPS_MODE | RPS config CRUD | RPS database | Configuration read from |
 | --- | --- | --- | --- | --- |
 | MPS + RPS | mps | on | rpsdb | its own tables |
-| Console + RPS, option 1 | console | off | none | Console's API |
-| Console + RPS, option 2 | console | off | Console's | Console's tables |
+| Console + RPS, option 1 | console | off (health on) | none | Console's API |
+| Console + RPS, option 2 | console | off (health on) | Console's | Console's tables |
 
 mps stays the default, so existing deployments are unchanged.
 
 ### 3 One database, shared Vault
 
-Console owns the only database. The stack creates one database today, rpsdb, which Console, RPS and
-the healthcheck all point at. In this deployment the only database is Console's, named consoledb.
+With option 1, we need one Console-owned database and no RPS database connection. We propose
+`consoledb` as its name; renaming the existing `rpsdb` is a separate migration operation.
 
 Whether RPS connects to it is the option-1 / option-2 split.
 
@@ -211,21 +213,21 @@ Under **option 2** RPS keeps its connection string, pointed at Console's databas
 divergences are closed on Console's side per the requirements under
 [1](#option-2-rps-reads-consoles-database).
 
-RPS and MPS already share one Vault, and the namespaces don't collide. The keys Console needs are
-devices/{guid}, which RPS writes at activation, and the profile secrets Console writes per
-[1](#1-console-owns-profiles-rps-orchestrates-provisioning). With MPS replaced, MPSCerts has no
-producer, and RPS's TLS activation path reads MPSCerts.root_key.
+RPS and MPS already share one Vault, and the namespaces don't collide. With option 1, we need Console
+to read `devices/{guid}` values written by RPS and write profile secrets at the paths in
+[1](#1-console-owns-profiles-rps-orchestrates-provisioning). We also propose seeding `MPSCerts` from
+Console's root certificate for RPS's TLS activation path.
 
 **Requirements:**
 
 | # | Requirement | Why |
 | --- | --- | --- |
-| 1 | consoledb for Console, created at initdb | the stack creates rpsdb only, and Console's DB_URL defaults to it |
+| 1 | With option 1, Console owns the only database; `consoledb` is the proposed name | RPS needs no database connection. Renaming the existing `rpsdb` database is a separate migration operation |
 | 2 | **Option 1 only.** Drop RPS_CONNECTION_STRING | RPS has no database under option 1. Option 2 keeps it, pointed at consoledb |
-| 3 | **Option 1 only.** RPS starts and serves activation with no database | waitForDB gates app.listen and both WebSocket listeners today |
-| 4 | SECRETS_PATH=secret/data on Console, no trailing slash | Console joins base path and key with /; a trailing slash makes every read miss |
-| 5 | One-shot seed of MPSCerts from Console's certs/root | RPS's TLS activation path reads it and nothing writes it now; the init container has no such logic today |
-| 6 | Console's Vault token needs read on devices/{guid}, and write on the profile secret paths | it shares RPS's root token today |
+| 3 | **Option 1 only.** RPS serves activation without its own database and waits for Console `/healthz` before starting listeners | the configuration provider is Console's API |
+| 4 | With option 1, Console must normalize the Vault base path before joining secret keys | RPS may use the shared `secret/data/` path; Console must avoid double slashes in Vault requests |
+| 5 | With option 1, we propose a one-time seed of `MPSCerts` from Console's root certificate | RPS's TLS activation path requires this secret |
+| 6 | With option 1, Console needs Vault read access to `devices/{guid}` and write access to profile secrets; CIRA APF auth needs `MPS_PASSWORD` from the device object when it is absent from the row | RPS writes device credentials at activation; RPS reads profile secrets |
 
 ### 4 Device API compatibility
 
@@ -247,15 +249,31 @@ the CIRA path — so a 409 on any of them fails provisioning.
 "created", 200 means "merged". A caller can then overwrite mpsusername, hostname or tags on an existing
 device; the control against that is the trust boundary in [5](#5-trust-boundary).
 
+If duplicate POSTs may run concurrently, we propose serializing merges by GUID or making the merge
+atomic to avoid lost field updates.
+
 DELETE /api/v1/devices/refresh/{guid} is called after an AMT password change. Console caches a WSMAN
 connection per GUID, and without this route it keeps using the old password.
 
 ### 5 Trust boundary
 
 The proposal keeps the Cloud 2.x trust model: auth is enforced at the gateway, not on the service APIs
-behind it. MPS mounts /api/v1 with no JWT middleware and RPS→MPS calls carry no credentials, so
-Console runs AUTH_DISABLED=true here too. Login still works, since /api/v1/authorize sits outside
-the JWT-protected group.
+behind it.
+
+**Proposal:** a Console auth mode, `auth.gatewayEnforced` (`AUTH_GATEWAY_ENFORCED`), used with
+`AUTH_DISABLED=false`. It changes one thing: `/api` is mounted without Console's JWT middleware.
+Login still checks credentials and signs the JWT and session cookie Kong verifies, the relay token is
+still signed per device and checked by Console, and a JWT key is still required. Console refuses to
+start with both `disabled` and `gatewayEnforced` set. Tenant comes from the `x-tenant-id` header and is
+unaffected.
+
+| Behaviour | MPS | Console, gateway-enforced |
+| --- | --- | --- |
+| Login checks credentials and signs the JWT | yes | yes |
+| JWT checked on `/api` by the service | no | no |
+| JWT checked on `/api` by Kong | yes | yes |
+| Relay token signed and checked by the service | yes | yes |
+| RPS calls the service without credentials | yes | yes |
 
 This rests on one invariant: **8181 is only on the internal Compose network, never published to the
 host.**
@@ -268,7 +286,3 @@ Known gaps, bounded by that invariant:
 - **The configuration reads run on the same path.** Per
   [1](#1-console-owns-profiles-rps-orchestrates-provisioning) RPS reads profiles, wireless, 802.1x and
   domain configs over that same unauthenticated API.
-- **The relay loses Console's own token check.** MPS verifies the JWT on every relay upgrade
-  independently of auth mode; Console's check is wrapped in if !auth.disabled, so with auth disabled
-  KVM/SOL relay is guarded by Kong alone. **Proposal:** make Console's relay check independent of
-  auth.disabled, since that token is device-scoped, not an API session.
