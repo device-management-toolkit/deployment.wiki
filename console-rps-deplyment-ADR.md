@@ -9,6 +9,7 @@ Proposal for deploying Console with existing RPS infrastructure
 - [Console + RPS observations](#console--rps-observations)
   - [Local activation](#local-activation)
   - [Remote activation](#remote-activation)
+- [Reference flows](#reference-flows)
 - [High-Level Design Decisions](#high-level-design-decisions)
 - [Detailed design by decision](#detailed-design-by-decision)
   - [1 Console owns profiles, RPS orchestrates provisioning](#1-console-owns-profiles-rps-orchestrates-provisioning)
@@ -18,6 +19,7 @@ Proposal for deploying Console with existing RPS infrastructure
   - [3 One database, shared Vault](#3-one-database-shared-vault)
   - [4 Device API compatibility](#4-device-api-compatibility)
   - [5 Trust boundary](#5-trust-boundary)
+  - [6 Migration from MPS + RPS](#6-migration-from-mps--rps)
 
 ## Abstract
 
@@ -52,6 +54,10 @@ Note: All fixes and workarounds are temporary, done only to reach the next block
 | 4 | Problem 3 worked around by seeding the Vault key, activation reports success but the device is not in the Sample Web UI | Console runs with AUTH_DISABLED=false and RPS sends no credentials, so all three POSTs to /api/v1/devices on the CIRA path — registration, CIRA registration and provisioning status — are 401 and no device row is ever created. Activation itself succeeds, and the only sign on the device is one line, "CIRA: Failed to save device to mps", followed by "Device activated successfully". | [5](#5-trust-boundary) |
 | 5 | Problem 4 fixed by turning off Console's own API JWT check, the same three POSTs now return 400 and the device is still not registered | RPS puts the profile's tags straight into the device payload. Its own schema declares tags as text[], but Console's migrations created the shared profiles.tags column as text, so RPS reads back the string "rps-owned, cira" and Console's DTO expects an array. The body fails to bind before the insert is reached. Console logs the 400 with no reason. | [1](#1-console-owns-profiles-rps-orchestrates-provisioning), [3](#3-one-database-shared-vault) |
 
+## Reference flows
+
+Baseline Cloud v2 (MPS + RPS) is unchanged; refer to the architecture reference: [cloud deployment](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#12-cloud-deployment-v2--current), [component map](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#21-component-map), [inter-service communication](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#22-inter-service-communication), [database layout](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#23-database-layout), [service roles](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#3-microservice-roles--responsibilities), and [activation phases](https://github.com/device-management-toolkit/deployment/wiki/Device-Management-Toolkit-Architecture-Deep-Dive#63-step-by-step-what-happens-behind-each-phase). The Console + RPS proposal diagrams under the design decisions adapt these references, with Console in place of MPS and MPS Router.
+
 ## High-Level Design Decisions
 
 These are proposals for review, not settled decisions.
@@ -71,9 +77,10 @@ These are proposals for review, not settled decisions.
    selects which. See [2](#2-rps-supports-both-deployments).
 
 3. **One database, one shared Vault.** Console owns the only database, and RPS needs none in this
-   deployment because all of its tables are configuration. They share one Vault, because secrets cross
-   both ways: RPS writes the device secrets Console reads, and Console must supply the profile secrets
-   RPS reads. See [3](#3-one-database-shared-vault).
+   deployment because all of its tables are configuration. They share one Vault: RPS writes
+   device credentials, including MPS_PASSWORD, to devices/{guid}; Console reads MPS_PASSWORD there
+   for APF authentication, and writes profile secrets to profiles/{name} for RPS to read. See
+   [3](#3-one-database-shared-vault).
 
 4. **Console must match the MPS device API, including upsert on POST.** RPS registers the same device
    more than once per activation. Without upsert, CIRA provisioning fails. See
@@ -83,6 +90,187 @@ These are proposals for review, not settled decisions.
    gateway and the service APIs behind it are not. With Console + RPS, we propose gateway-enforced
    auth (`AUTH_GATEWAY_ENFORCED=true`, `AUTH_DISABLED=false`) and `8181` internal-only, never
    published to the host. See [5](#5-trust-boundary).
+
+6. **Migration from MPS + RPS to Console + RPS must be planned.** Propose an explicit, repeatable migration for device inventory, configuration, and Vault secrets, with verification and rollback. See [6](#6-migration-from-mps--rps).
+
+These diagrams adapt the architecture reference to the Console + RPS proposal, with Console in place of MPS and MPS Router. They are proposals; the option 1/option 2 configuration read path remains open.
+
+### Cloud deployment
+
+```mermaid
+flowchart TB
+   Cloud["Console + RPS cloud deployment (proposal)"]
+   Cloud --> Console["Console"]
+   Cloud --> RPS["RPS"]
+   Cloud --> RPC["RPC-Go"]
+   Cloud --> SWUI["Sample Web UI"]
+   Cloud --> EA["Enterprise Assistant"]
+   SWUI --> UITAngular["UI Toolkit Angular"]
+   UITAngular --> UIT["UI Toolkit"]
+   Console --> GoWSMAN["Go-WSMAN-Messages"]
+   RPS --> WSMAN["WSMAN-Messages"]
+   RPC --> GoWSMAN
+```
+
+### Component map
+
+```mermaid
+graph TB
+   subgraph External["External Network"]
+      Client[API Client / Browser]
+   end
+   subgraph Device["Client Machine (vPro/ISM)"]
+      RPC["RPC-Go<br/>(OS Layer)"]
+      AMT["Intel AMT<br/>(Firmware Layer)"]
+   end
+   subgraph Cloud["Cloud Services"]
+      Kong["Kong API Gateway<br/>:443 HTTPS<br/>JWT · CORS · TLS termination"]
+      subgraph Core["Core Services"]
+         Console["Console<br/>:8181 REST API + WS Relay<br/>:4433 CIRA (TLS+APF)"]
+         RPS["RPS<br/>:8080 WebSocket (activation)<br/>config API off (RPS_MODE=console)"]
+      end
+      subgraph Backing["Backing Services (3rd Party)"]
+         DB["Console database :5432"]
+         Vault["Vault :8200<br/>Secrets & Certs"]
+      end
+      WebUI["Sample Web UI<br/>nginx :80"]
+   end
+   RPC -->|"LMS (APF) :16992/16993"| AMT
+   Client -->|HTTPS :443| Kong
+   RPC -->|"WSS :443 /activate"| Kong
+   AMT -->|"TLS :4433 (CIRA)"| Kong
+   Kong -->|"/api, /api/v1/authorize, /relay"| Console
+   Kong -->|"/activate, /deactivate, /maintenance"| RPS
+   Kong -->|/| WebUI
+   Kong -->|":4433 TCP passthrough"| Console
+   RPS -->|"POST /api/v1/devices"| Console
+   RPS -. "option 1, configuration API" .-> Console
+   RPS -. "option 2, direct DB and schema compatibility required" .-> DB
+   Console --> DB
+   Console --> Vault
+   RPS --> Vault
+
+   style Console fill:#1565C0,color:#fff
+   style RPS fill:#1976D2,color:#fff
+   style WebUI fill:#2196F3,color:#fff
+   style RPC fill:#42A5F5,color:#fff
+   style Kong fill:#616161,color:#fff
+   style DB fill:#616161,color:#fff
+   style Vault fill:#616161,color:#fff
+   style Client fill:#616161,color:#fff
+   style AMT fill:#616161,color:#fff
+   style Device fill:#EEEEEE,color:#000
+   style Cloud fill:#ffffff,color:#000,stroke:#1565C0
+   style Core fill:#E3F2FD,color:#000
+   style Backing fill:#FAFAFA,color:#000
+   style External fill:#FAFAFA,color:#000
+```
+
+### Inter-service communication
+
+```mermaid
+graph LR
+   Client[Client / Browser] -->|":443 HTTPS"| Kong
+   RPC[RPC-Go] -.->|":443 WSS /activate"| Kong
+   AMT[Intel AMT] ==>|":4433 TLS (CIRA)"| Kong
+
+   Kong -->|":8181 HTTP auth / API / WS relay"| Console
+   Kong -->|":8080 WS /activate, /deactivate, /maintenance"| RPS
+   Kong -->|":80 HTTP"| WebUI[Sample Web UI]
+   Kong ==>|":4433 TCP passthrough"| Console
+   RPS -. option 1, configuration API :8181 .-> Console
+   RPS -. option 2, direct DB and schema compatibility required .-> CDB
+   Console --> CDB[(Console database)]
+   RPS --> Vault[Vault :8200]
+   Console --> Vault
+
+   style Console fill:#1565C0,color:#fff
+   style RPS fill:#1976D2,color:#fff
+   style WebUI fill:#2196F3,color:#fff
+   style RPC fill:#42A5F5,color:#fff
+   style Kong fill:#616161,color:#fff
+   style CDB fill:#616161,color:#fff
+   style Vault fill:#616161,color:#fff
+   style Client fill:#616161,color:#fff
+   style AMT fill:#616161,color:#fff
+```
+
+With option 1, RPS reads configuration through Console's API and does not connect to a database. Option 2 would connect RPS to Console's database and requires the schema compatibility work in [decision 1](#option-2-rps-reads-consoles-database). Neither read option is selected by these diagrams.
+
+### Database layouts
+
+MPS + RPS and Console + RPS are two separate deployment modes, not run together; RPS_MODE selects one at a time per [decision 2](#2-rps-supports-both-deployments).
+
+```mermaid
+flowchart LR
+   subgraph Proposed[Console + RPS proposal]
+      Console[Console] --> CDB[(Console database: devices and configuration)]
+      RPS[RPS] -. option 1, configuration API .-> Console
+      RPS -. option 2, direct DB and schema compatibility required .-> CDB
+      Vault2[(Vault)] --- Console
+      Vault2 --- RPS
+   end
+```
+
+With either Console + RPS option, propose migrating device inventory from mpsdb and RPS-owned configuration from rpsdb into Console-owned storage. Do not treat the legacy database schemas as interchangeable or mount both services on one unconverted schema.
+
+### Microservice roles and responsibilities
+
+| Component | Proposed responsibility |
+| --- | --- |
+| Console | Device inventory, AMT operations, CIRA/APF listener, Console-owned profiles and configuration APIs |
+| RPS | Activation/deactivation state machines, profile application, device credential writes to Vault |
+| Kong | External TLS/JWT boundary and WebSocket/TCP routing |
+| Vault | Shared device and configuration secrets |
+| Sample Web UI | Console device workflows and Console-owned configuration |
+
+```mermaid
+graph LR
+   RPS["RPS<br/>activation · deactivation · maintenance<br/>profile application · device registration"]
+   Console["Console<br/>devices · AMT operations · CIRA/APF listener<br/>profiles and all configuration · login"]
+   RPS -->|"POST /api/v1/devices"| Console
+   RPS -. "config read (option 1 API / option 2 DB)" .-> Console
+   style RPS fill:#1976D2,color:#fff
+   style Console fill:#1565C0,color:#fff
+```
+
+### Activation flow
+
+```mermaid
+sequenceDiagram
+   participant Admin
+   participant UI as Sample Web UI
+   participant Kong
+   participant Console
+   participant DB as Console database
+   participant RPS
+   participant Vault
+   participant RPC as RPC-Go
+   participant AMT
+
+   Admin->>UI: Create profile and related configuration
+   UI->>Kong: Authenticated Console API request
+   Kong->>Console: Profile/configuration write
+   Console->>DB: Store profile/configuration
+   Console->>Vault: Store AMT_PASSWORD, MEBX_PASSWORD at profiles/{name}
+   RPC->>Kong: WSS /activate
+   Kong->>RPS: Activation request
+   RPS->>Console: Read profile/configuration (option 1 API, option 2 reads Console's database)
+   RPS->>Vault: Read profile secrets
+   RPS->>RPC: Send WSMAN request
+   RPC->>AMT: Forward via LMS/MEI
+   AMT-->>RPC: WSMAN response
+   RPC-->>RPS: Relay response
+   RPS->>Vault: Write device credentials at devices/{guid}
+   RPS->>Console: Register/update device metadata
+   Console->>DB: Store device record
+   AMT->>Kong: Outbound CIRA TLS + APF connection
+   Kong->>Console: TCP passthrough to CIRA listener
+   Console->>DB: Read device record for MPSUsername
+   Console->>Vault: Read MPS_PASSWORD for APF authentication
+```
+
+RPS remains the activation orchestrator. Console owns the device record and CIRA/APF endpoint in this proposal. RPS writes device credentials to Vault; Console reads MPS_PASSWORD for APF authentication, while Console writes profile secrets for RPS to read.
 
 ## Detailed design by decision
 
@@ -151,7 +339,7 @@ Four gaps in that read path:
 
 | # | Gap | Proposal |
 | --- | --- | --- |
-| 1 | RPS reads `profiles/{name}`, `CIRAConfigs/{configName}`, `Wireless/{profileName}` and `certs/{domainName}`. Console's domain cert path is `certs/domains/{tenantID}/{profileName}`; RPS's TLS path `TLS/{name}` is written by RPS. | With option 1, we need Console to write the profile, CIRA and wireless secrets at RPS's expected paths and align the domain-cert path or adapt the RPS read. |
+| 1 | RPS reads `profiles/{name}`, `CIRAConfigs/{configName}`, `Wireless/{profileName}` and `certs/{profileName}`. Console's domain cert path is `certs/domains/{tenantID}/{profileName}`; RPS's TLS path `TLS/{name}` is written by RPS. | With option 1, we need Console to write the profile, CIRA and wireless secrets at RPS's expected paths and align the domain-cert path or adapt the RPS read. |
 | 2 | RPS looks a domain up by domain suffix, not by name. Console has GetDomainByDomainSuffix in the domains usecase but no route for it | Console to expose it as a route |
 | 3 | Console has no proxy config entity. Proxy is a proxydetails column on ciraconfigs, not RPS's proxyconfigs and profiles_proxyconfigs model | Console to add a proxyconfigs entity, CRUD at /api/v1/admin/proxyconfigs and a profile link table, and return proxyConfigs in the profile read. Until then RPS skips proxy configuration |
 | 4 | RPS puts the profile's tags straight into the device payload, so the profile read must return tags as an array | already satisfied — `dto.Profile.Tags` is `[]string`. The `text` column is Console's storage, not its response, so it does not surface on this path |
@@ -214,7 +402,7 @@ divergences are closed on Console's side per the requirements under
 [1](#option-2-rps-reads-consoles-database).
 
 RPS and MPS already share one Vault, and the namespaces don't collide. With option 1, we need Console
-to read `devices/{guid}` values written by RPS and write profile secrets at the paths in
+to read `MPS_PASSWORD` from `devices/{guid}` written by RPS for CIRA APF authentication, and write profile secrets at the paths in
 [1](#1-console-owns-profiles-rps-orchestrates-provisioning). We also propose seeding `MPSCerts` from
 Console's root certificate for RPS's TLS activation path.
 
@@ -227,7 +415,7 @@ Console's root certificate for RPS's TLS activation path.
 | 3 | **Option 1 only.** RPS serves activation without its own database and waits for Console `/healthz` before starting listeners | the configuration provider is Console's API |
 | 4 | With option 1, Console must normalize the Vault base path before joining secret keys | RPS may use the shared `secret/data/` path; Console must avoid double slashes in Vault requests |
 | 5 | With option 1, we propose a one-time seed of `MPSCerts` from Console's root certificate | RPS's TLS activation path requires this secret |
-| 6 | With option 1, Console needs Vault read access to `devices/{guid}` and write access to profile secrets; CIRA APF auth needs `MPS_PASSWORD` from the device object when it is absent from the row | RPS writes device credentials at activation; RPS reads profile secrets |
+| 6 | With option 1, Console needs Vault read access to `MPS_PASSWORD` at `devices/{guid}` for CIRA APF authentication, and write access to profile secrets | RPS writes device credentials, including `MPS_PASSWORD`, at activation; RPS reads profile secrets |
 
 ### 4 Device API compatibility
 
@@ -286,3 +474,27 @@ Known gaps, bounded by that invariant:
 - **The configuration reads run on the same path.** Per
   [1](#1-console-owns-profiles-rps-orchestrates-provisioning) RPS reads profiles, wireless, 802.1x and
   domain configs over that same unauthenticated API.
+
+### 6 Migration from MPS + RPS
+
+Moving to Console + RPS requires a data migration, not only a Compose or routing change. MPS owns device inventory in mpsdb; RPS owns profiles and provisioning configuration in rpsdb; Vault holds device and configuration secrets. The migration must preserve tenant ownership and references while avoiding a shared, incompatible database schema.
+
+**Open decisions:** whether migration is online or requires downtime; which historical fields and records are in scope; how secrets and encrypted database fields are converted; whether the importer is one-time or rerunnable; and the supported rollback window and data-loss objective.
+
+**Proposal:** provide a repeatable migration/export-import procedure with a pre-migration backup, write freeze, validation, cutover, and rollback. The option 1 / option 2 read-path choice remains open; either option must move the source data into Console-owned storage before Console becomes the source of truth.
+
+| Source | Proposed target | Migration notes |
+| --- | --- | --- |
+| mpsdb.devices | Console device inventory | Preserve GUID, tenant, tags, device metadata, activation/provisioning status, and CIRA username. Do not copy live socket state or MPS instance affinity; connections must be re-established. |
+| rpsdb.profiles and profile links | Console profiles and associations | Convert fields and nullability to Console's model; preserve profile names, tenant IDs, tags, CIRA/wireless/802.1x references, and activation settings. |
+| rpsdb.ciraconfigs, domains, wirelessconfigs, ieee8021xconfigs, proxy configuration | Corresponding Console configuration | Reconcile unsupported proxy data and domain certificate path differences before cutover; preserve relationships and tenant scope. |
+| Shared Vault | Existing compatible paths or controlled path migration | Keep device credentials at devices/{guid}. Verify profile/configuration secret keys and migrate paths without writing plaintext secrets to export files. |
+
+**Proposed migration sequence:**
+
+1. Inventory source databases, Vault paths, service versions, tenant mappings, and unsupported configuration; take restorable database and Vault backups.
+2. Freeze configuration and device-inventory writes, then export records and transform them into Console's schema using a repeatable importer or supported Console APIs. Do not point both services at the legacy shared schema.
+3. Preserve Vault secrets in Vault; reconcile key/path differences and verify required secrets by read checks without logging their values.
+4. Validate record counts, GUID uniqueness, tenant assignments, profile references, device metadata, and representative credential lookups before switching traffic.
+5. Switch the gateway/UI and RPS configuration provider during a planned cutover. Keep legacy databases and services read-only until the new deployment is accepted.
+6. Define rollback to the pre-cutover services and data snapshots, including how to handle writes made after cutover so rollback does not lose or split-brain data.
