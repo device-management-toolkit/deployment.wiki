@@ -20,6 +20,8 @@ Proposal for deploying Console with existing RPS infrastructure
   - [4 Device API compatibility](#4-device-api-compatibility)
   - [5 Trust boundary](#5-trust-boundary)
   - [6 Migration from MPS + RPS](#6-migration-from-mps--rps)
+  - [7 Deployment profiles and provider selection](#7-deployment-profiles-and-provider-selection)
+  - [8 Console scaling and device affinity](#8-console-scaling-and-device-affinity)
 - [Review feedback](#review-feedback)
   - [Deployment profiles](#deployment-profiles)
   - [Greenfield and brownfield differ only at first start](#greenfield-and-brownfield-differ-only-at-first-start)
@@ -96,11 +98,22 @@ These are proposals for review, not settled decisions.
    [4](#4-device-api-compatibility).
 
 5. **The trust boundary is the network, not the device API.** As in Cloud 2.x, auth is enforced at the
-   gateway and the service APIs behind it are not. With Console + RPS, we propose gateway-enforced
+   gateway; the unauthenticated surface behind it is wider than 2.x, since RPS also reads Console's
+   configuration over that same path. With Console + RPS, we propose gateway-enforced
    auth (`AUTH_GATEWAY_ENFORCED=true`, `AUTH_DISABLED=false`) and `8181` internal-only, never
    published to the host. See [5](#5-trust-boundary).
 
 6. **Migration from MPS + RPS to Console + RPS must be planned.** Propose an explicit, repeatable migration for device inventory, configuration, and Vault secrets, with verification and rollback. See [6](#6-migration-from-mps--rps).
+
+7. **Support three deployment profiles with standalone defaults.** Standalone Console, Cloud
+   greenfield, and Cloud brownfield use two explicitly selected providers for secrets and CIRA
+   certificates. Leaving the settings unset preserves standalone behavior. See
+   [7](#7-deployment-profiles-and-provider-selection).
+
+8. **Console is single-instance for v3.0.** Horizontal CIRA scaling and MPS Router device affinity
+   are not replaced in this release; this is a documented regression from Cloud v2 and a follow-up
+   requirement before scaling Console horizontally. See
+   [8](#8-console-scaling-and-device-affinity).
 
 These diagrams adapt the architecture reference to the Console + RPS proposal, with Console in place of MPS and MPS Router. They are proposals; the option 1/option 2 configuration read path remains open.
 
@@ -134,13 +147,13 @@ graph TB
    end
    subgraph Cloud["Cloud Services"]
       Kong["Kong API Gateway<br/>:443 HTTPS<br/>JWT · CORS · TLS termination"]
-      subgraph Core["Core Services"]
-         Console["Console<br/>:8181 REST API + WS Relay<br/>:4433 CIRA (TLS+APF)"]
+      subgraph Core["Core Services - internal network only, never published to the host"]
+         Console["Console, single instance<br/>:8181 REST API + WS Relay<br/>:4433 CIRA (TLS+APF)"]
          RPS["RPS<br/>:8080 WebSocket (activation)<br/>config API off (RPS_MODE=console)"]
       end
       subgraph Backing["Backing Services (3rd Party)"]
          DB["Console database :5432"]
-         Vault["Vault :8200<br/>Secrets & Certs"]
+         Vault["Vault :8200<br/>MPSCerts · devices/guid · profile secrets"]
       end
       WebUI["Sample Web UI<br/>nginx :80"]
    end
@@ -152,12 +165,13 @@ graph TB
    Kong -->|"/activate, /deactivate, /maintenance"| RPS
    Kong -->|/| WebUI
    Kong -->|":4433 TCP passthrough"| Console
-   RPS -->|"POST /api/v1/devices"| Console
+   RPS -->|"POST /api/v1/devices, upsert"| Console
    RPS -. "option 1, configuration API" .-> Console
    RPS -. "option 2, direct DB and schema compatibility required" .-> DB
    Console --> DB
-   Console --> Vault
-   RPS --> Vault
+   Console -->|"read MPSCerts for the CIRA listener"| Vault
+   Console -->|"read devices/{guid}, write profile secrets"| Vault
+   RPS -->|"write devices/{guid}, read profile secrets"| Vault
 
    style Console fill:#1565C0,color:#fff
    style RPS fill:#1976D2,color:#fff
@@ -190,8 +204,9 @@ graph LR
    RPS -. option 1, configuration API :8181 .-> Console
    RPS -. option 2, direct DB and schema compatibility required .-> CDB
    Console --> CDB[(Console database)]
-   RPS --> Vault[Vault :8200]
-   Console --> Vault
+   RPS -->|"write devices/{guid}, read profile secrets"| Vault[Vault :8200]
+   Console -->|"read MPSCerts for the CIRA listener"| Vault
+   Console -->|"read devices/{guid}, write profile secrets"| Vault
 
    style Console fill:#1565C0,color:#fff
    style RPS fill:#1976D2,color:#fff
@@ -208,17 +223,27 @@ With option 1, RPS reads configuration through Console's API and does not connec
 
 ### Database layouts
 
-MPS + RPS and Console + RPS are two separate deployment modes, not run together; RPS_MODE selects one at a time per [decision 2](#2-rps-supports-both-deployments).
+Standalone Console, Cloud v2 MPS + RPS, and Console + RPS are three separate deployment profiles; RPS_MODE selects the RPS deployment per [decision 2](#2-rps-supports-both-deployments).
 
 ```mermaid
-flowchart LR
-   subgraph Proposed[Console + RPS proposal]
-      Console[Console] --> CDB[(Console database: devices and configuration)]
-      RPS[RPS] -. option 1, configuration API .-> Console
-      RPS -. option 2, direct DB and schema compatibility required .-> CDB
-      Vault2[(Vault)] --- Console
-      Vault2 --- RPS
+flowchart TB
+   subgraph SA["Standalone Console"]
+      ConsoleSA[Console] --> SADB[("Console database<br/>devices, configuration,<br/>secrets encrypted in columns")]
    end
+   subgraph V2["Cloud v2, MPS + RPS, the brownfield source"]
+      MPS2[MPS] --> MPSDB[("mpsdb<br/>devices")]
+      RPS2[RPS] --> RPSDB[("rpsdb<br/>configuration")]
+      MPS2 --- V2Vault[("Vault<br/>MPSCerts, devices/guid,<br/>profile secrets")]
+      RPS2 --- V2Vault
+   end
+   subgraph CP["Console + RPS cloud, greenfield and brownfield"]
+      ConsoleC[Console] --> CDB[("Console database<br/>devices and configuration")]
+      RPSC[RPS] -. "option 1, configuration API" .-> ConsoleC
+      RPSC -. "option 2, direct DB" .-> CDB
+      ConsoleC --- CVault[("Vault<br/>MPSCerts, devices/guid,<br/>profile secrets")]
+      RPSC --- CVault
+   end
+   V2 -. "migrate records, secrets stay in Vault" .-> CP
 ```
 
 With either Console + RPS option, propose migrating device inventory from mpsdb and RPS-owned configuration from rpsdb into Console-owned storage. Do not treat the legacy database schemas as interchangeable or mount both services on one unconverted schema.
@@ -237,8 +262,14 @@ With either Console + RPS option, propose migrating device inventory from mpsdb 
 graph LR
    RPS["RPS<br/>activation · deactivation · maintenance<br/>profile application · device registration"]
    Console["Console<br/>devices · AMT operations · CIRA/APF listener<br/>profiles and all configuration · login"]
-   RPS -->|"POST /api/v1/devices"| Console
-   RPS -. "config read (option 1 API / option 2 DB)" .-> Console
+   CDB[("Console database")]
+   Vault[("Vault")]
+   RPS -->|"POST /api/v1/devices, upsert"| Console
+   RPS -. "option 1, configuration over Console's API" .-> Console
+   RPS -. "option 2, configuration direct from the database" .-> CDB
+   Console --> CDB
+   RPS -->|"write devices/{guid}, read profile secrets"| Vault
+   Console -->|"read MPSCerts and devices/{guid}, write profile secrets"| Vault
    style RPS fill:#1976D2,color:#fff
    style Console fill:#1565C0,color:#fff
 ```
@@ -257,6 +288,11 @@ sequenceDiagram
    participant RPC as RPC-Go
    participant AMT
 
+   Console->>Vault: Read existing MPSCerts at startup
+   Vault-->>Console: Existing MPS root and server TLS material
+   Console->>Console: Start the CIRA listener on 4433
+   Note over Console: Fail startup if MPSCerts is missing or unreadable, never generate a replacement
+
    Admin->>UI: Create profile and related configuration
    UI->>Kong: Authenticated Console API request
    Kong->>Console: Profile/configuration write
@@ -270,13 +306,19 @@ sequenceDiagram
    RPC->>AMT: Forward via LMS/MEI
    AMT-->>RPC: WSMAN response
    RPC-->>RPS: Relay response
+   Note over RPS,AMT: CIRA configuration installs the MPS root into AMT's trusted store
    RPS->>Vault: Write device credentials at devices/{guid}
-   RPS->>Console: Register/update device metadata
-   Console->>DB: Store device record
+   loop Registration, CIRA registration (when enabled), and provisioning status
+      RPS->>Console: POST /api/v1/devices
+      Console->>DB: Insert or merge by GUID
+   end
    AMT->>Kong: Outbound CIRA TLS + APF connection
    Kong->>Console: TCP passthrough to CIRA listener
+   Console-->>AMT: Present server certificate from MPSCerts
+   AMT->>AMT: Validate against MPS root installed at activation
    Console->>DB: Read device record for MPSUsername
    Console->>Vault: Read MPS_PASSWORD for APF authentication
+   Console-->>AMT: APF authentication succeeds
 ```
 
 RPS remains the activation orchestrator. Console owns the device record and CIRA/APF endpoint in this proposal. RPS writes device credentials to Vault; Console reads MPS_PASSWORD for APF authentication, while Console writes profile secrets for RPS to read.
@@ -296,7 +338,9 @@ Docker, mps_server is set as RPS_MPS_SERVER=http://console:8181.
 | Provisioning orchestration, activation and deactivation | RPS |
 | Devices, AMT operations, KVM/SOL, login | Console |
 
-RPS still exposes the same CRUD on its own API, so it must be turned off.
+RPS still exposes the same CRUD on its own API, so it must be turned off. RPS's configuration API
+is withdrawn in this deployment, not reproduced by Console; ISVs move to Console's API, with a
+field mapping for profile tags, wireless link policy, the proxy model, and domain lookup by suffix.
 
 **Proposal:** add RPS_MODE, mps by default, console in this deployment. **This is a change in RPS
 source and ships in an RPS release.** No deployment configuration substitutes for it: RPS mounts
@@ -412,8 +456,8 @@ divergences are closed on Console's side per the requirements under
 
 RPS and MPS already share one Vault, and the namespaces don't collide. With option 1, we need Console
 to read `MPS_PASSWORD` from `devices/{guid}` written by RPS for CIRA APF authentication, and write profile secrets at the paths in
-[1](#1-console-owns-profiles-rps-orchestrates-provisioning). We also propose seeding `MPSCerts` from
-Console's root certificate for RPS's TLS activation path.
+[1](#1-console-owns-profiles-rps-orchestrates-provisioning). For brownfield deployments, Console must read the existing
+`MPSCerts` in place rather than seeding it from Console's root certificate.
 
 **Requirements:**
 
@@ -423,8 +467,8 @@ Console's root certificate for RPS's TLS activation path.
 | 2 | **Option 1 only.** Drop RPS_CONNECTION_STRING | RPS has no database under option 1. Option 2 keeps it, pointed at consoledb |
 | 3 | **Option 1 only.** RPS serves activation without its own database and waits for Console `/healthz` before starting listeners | the configuration provider is Console's API |
 | 4 | With option 1, Console must normalize the Vault base path before joining secret keys | RPS may use the shared `secret/data/` path; Console must avoid double slashes in Vault requests |
-| 5 | With option 1, we propose a one-time seed of `MPSCerts` from Console's root certificate | RPS's TLS activation path requires this secret |
-| 6 | With option 1, Console needs Vault read access to `MPS_PASSWORD` at `devices/{guid}` for CIRA APF authentication, and write access to profile secrets | RPS writes device credentials, including `MPS_PASSWORD`, at activation; RPS reads profile secrets |
+| 5 | With option 1, Console reads the existing `MPSCerts` in place; it does not seed or generate a new root. Console fails to start if `MPSCerts` is missing or unreadable | RPS's TLS activation path requires this secret, and reusing the existing MPS root is required for brownfield devices to reconnect |
+| 6 | With option 1, Console needs Vault read access to `MPS_PASSWORD` and `AMT_PASSWORD` at `devices/{guid}` for CIRA APF and WSMAN authentication, and write access to `profiles/{name}`, `CIRAConfigs/{name}`, `Wireless/{name}` and `certs/{profileName}` | RPS writes device credentials, including `MPS_PASSWORD` and `AMT_PASSWORD`, at activation; RPS reads these paths for profile, CIRA, wireless and domain-certificate secrets |
 
 ### 4 Device API compatibility
 
@@ -450,12 +494,15 @@ If duplicate POSTs may run concurrently, we propose serializing merges by GUID o
 atomic to avoid lost field updates.
 
 DELETE /api/v1/devices/refresh/{guid} is called after an AMT password change. Console caches a WSMAN
-connection per GUID, and without this route it keeps using the old password.
+connection per GUID, and without this route it keeps using the old password. Console reads device
+credentials from Vault at the point of use rather than caching its own copy, so RPS must write the
+rotated password to Vault before calling this route; refreshing first re-caches the old value.
 
 ### 5 Trust boundary
 
-The proposal keeps the Cloud 2.x trust model: auth is enforced at the gateway, not on the service APIs
-behind it.
+The proposal keeps the Cloud 2.x pattern of gateway-enforced authentication, but the unauthenticated
+surface behind the gateway is wider than 2.x: RPS now also reads Console's configuration over that
+same path, not only device operations.
 
 **Proposal:** a Console auth mode, `auth.gatewayEnforced` (`AUTH_GATEWAY_ENFORCED`), used with
 `AUTH_DISABLED=false`. It changes one thing: `/api` is mounted without Console's JWT middleware.
@@ -472,14 +519,15 @@ unaffected.
 | Relay token signed and checked by the service | yes | yes |
 | RPS calls the service without credentials | yes | yes |
 
-This rests on one invariant: **8181 is only on the internal Compose network, never published to the
-host.**
+This is a deployment requirement, not only an assumption: **8181 is only on the internal Compose
+network, never published to the host.**
 
-Known gaps, bounded by that invariant:
+Known gaps, bounded by that requirement:
 
 - **RPS→Console is unauthenticated.** Any caller on the internal network can register, merge or delete
   a device, or drive AMT operations, indistinguishably from RPS. Closing this needs a service token or
-  mTLS between RPS and Console - an RPS change, out of scope for v3.0.
+  mTLS between RPS and Console - an RPS change, deferred to a future release (proposed v3.1), out of
+  scope for v3.0.
 - **The configuration reads run on the same path.** Per
   [1](#1-console-owns-profiles-rps-orchestrates-provisioning) RPS reads profiles, wireless, 802.1x and
   domain configs over that same unauthenticated API.
@@ -497,16 +545,45 @@ Moving to Console + RPS requires a data migration, not only a Compose or routing
 | mpsdb.devices | Console device inventory | Preserve GUID, tenant, tags, device metadata, activation/provisioning status, and CIRA username. Do not copy live socket state or MPS instance affinity; connections must be re-established. |
 | rpsdb.profiles and profile links | Console profiles and associations | Convert fields and nullability to Console's model; preserve profile names, tenant IDs, tags, CIRA/wireless/802.1x references, and activation settings. |
 | rpsdb.ciraconfigs, domains, wirelessconfigs, ieee8021xconfigs, proxy configuration | Corresponding Console configuration | Reconcile unsupported proxy data and domain certificate path differences before cutover; preserve relationships and tenant scope. |
-| Shared Vault | Existing compatible paths or controlled path migration | Keep device credentials at devices/{guid}. Verify profile/configuration secret keys and migrate paths without writing plaintext secrets to export files. |
+| Shared Vault | Existing Vault, adopted in place | Preserve `MPSCerts` unchanged for brownfield. Keep device credentials at `devices/{guid}`; verify and reconcile configuration-secret paths without writing plaintext secrets to export files. |
 
 **Proposed migration sequence:**
 
 1. Inventory source databases, Vault paths, service versions, tenant mappings, and unsupported configuration; take restorable database and Vault backups.
 2. Freeze configuration and device-inventory writes, then export records and transform them into Console's schema using a repeatable importer or supported Console APIs. Do not point both services at the legacy shared schema.
-3. Preserve Vault secrets in Vault; reconcile key/path differences and verify required secrets by read checks without logging their values.
-4. Validate record counts, GUID uniqueness, tenant assignments, profile references, device metadata, and representative credential lookups before switching traffic.
+3. Preserve Vault secrets in Vault, including `MPSCerts` unchanged; reconcile key/path differences and verify required secrets by read checks without logging their values. Do not rotate or regenerate the MPS root during brownfield cutover.
+4. Validate record counts, GUID uniqueness, tenant assignments, profile references, device metadata, certificate-chain continuity, and representative credential lookups before switching traffic.
 5. Switch the gateway/UI and RPS configuration provider during a planned cutover. Keep legacy databases and services read-only until the new deployment is accepted.
 6. Define rollback to the pre-cutover services and data snapshots, including how to handle writes made after cutover so rollback does not lose or split-brain data.
+
+### 7 Deployment profiles and provider selection
+
+Console supports three deployment profiles. The secret provider and CIRA certificate source are
+separate startup selections; their defaults preserve the existing standalone installation.
+
+| Profile | Database | Secret provider | CIRA certificate source | RPS |
+| --- | --- | --- | --- | --- |
+| Standalone Console | Console-owned, including embedded | Database-encrypted columns | Local files; CIRA disabled by default | None |
+| Cloud greenfield | One Console-owned database | Shared Vault | `MPSCerts` created once by deployment bootstrap, then read by Console | Activation orchestrator |
+| Cloud brownfield | Console-owned database populated from MPS/RPS data | Existing shared Vault | Existing `MPSCerts` adopted in place and read by Console | Activation orchestrator |
+
+**Proposal:** unset provider settings mean standalone behavior. Cloud deployments must explicitly
+select Vault-backed secrets and Vault-backed CIRA certificates. Console must validate the selected
+provider at startup; in Vault certificate mode, missing or unreadable `MPSCerts` is fatal. It must
+not fall back to database secrets, local certificate files, or a newly generated identity.
+
+Greenfield and brownfield use the same runtime profile after startup. They differ only in the
+deployment bootstrap: greenfield provisions the CIRA identity once before Console starts;
+brownfield retains the existing MPS identity and its existing Vault paths.
+
+### 8 Console scaling and device affinity
+
+**Decision for v3.0:** Console is deployed as a single instance. The CIRA listener keeps active
+connections in process, and this proposal does not replace MPS Router's `mpsinstance`-based device
+affinity. Horizontal Console scaling is unsupported in this release; devices must reconnect after
+an instance restart. This is a regression from Cloud v2's horizontally routed MPS tier and must be
+resolved before Console is scaled horizontally. The migrated `mpsinstance` value is not a routing
+mechanism in Console mode.
 
 ## Review feedback
 
@@ -637,20 +714,20 @@ One ordering requirement follows from adaptation 2: RPS must write the new passw
 
 The review above is written as feedback. These are the edits to the decisions themselves, where the current text states something the code contradicts or a position it does not yet take. Rows 1 to 6 are the decision text; rows 7 to 12 are the diagrams.
 
-| # | Change | Where |
-| --- | --- | --- |
-| 1 | Promote the deployment profiles and the two selectable providers to a numbered decision, with standalone as the default | new decision, extends [3](#3-one-database-shared-vault) |
-| 2 | Rewrite requirement 5: Console reads the existing `MPSCerts` in place, rather than seeding it from Console's root certificate. Add the fail-fast rule, with no file-path or self-signed fallback | [3](#3-one-database-shared-vault) |
-| 3 | Reword requirement 6 and the option 1 gap 1 so they stop naming Vault paths Console neither reads nor writes, and state the paths Console will use | [3](#3-one-database-shared-vault), [1](#option-1-rps-reads-from-consoles-api) |
-| 4 | Replace the parity claim with a statement that the surface is wider than 2.x, listing what crosses it, and record the "8181 is never published to the host" invariant as a deployment requirement | [5](#5-trust-boundary) |
-| 5 | Add the scaling position: single-instance Console for v3.0, or a device-affinity design replacing the MPS Router | new decision |
-| 6 | Record that RPS's configuration API is withdrawn in the cloud profiles, with the field mapping ISVs need | [1](#1-console-owns-profiles-rps-orchestrates-provisioning) |
-| 7 | Correct the roles diagram. Option 2's configuration read is drawn as an arrow into Console, but under option 2 RPS reads Console's database directly. As drawn, the two options are indistinguishable | [microservice roles](#microservice-roles-and-responsibilities) |
-| 8 | Add the CIRA TLS handshake to the activation flow: Console loading `MPSCerts`, presenting the server certificate, and AMT validating it against the MPS root installed at activation. No diagram shows the certificate path, which is what brownfield reconnection depends on | [activation flow](#activation-flow), [certificate reuse](#certificate-reuse-is-the-brownfield-precondition) |
-| 9 | Label the Vault edges. The component map and inter-service diagrams both draw `RPS --> Vault` and `Console --> Vault` unlabelled, so the `devices/{guid}` write-then-read handoff that [decision 3](#3-one-database-shared-vault) turns on is invisible | [component map](#component-map), [inter-service communication](#inter-service-communication) |
-| 10 | Draw the device registration POST repeating in the activation flow. It appears once, which hides the duplicate registration that the upsert requirement in [decision 4](#4-device-api-compatibility) exists to handle | [activation flow](#activation-flow) |
-| 11 | Draw the v2 layout alongside the proposal in the database layouts diagram, or retitle it. The heading is plural and the lead-in compares two deployment modes, but only the proposal is drawn, and with the deployment profiles there are now three | [database layouts](#database-layouts) |
-| 12 | Mark what the component map leaves implicit: that Console's CIRA listener is a single instance with no routing tier, and that `8181` is internal-only. Both are load-bearing and neither is visible | [component map](#component-map) |
+| # | Change | Where | Status |
+| --- | --- | --- | --- |
+| 1 | Promote the deployment profiles and the two selectable providers to a numbered decision, with standalone as the default | new decision, extends [3](#3-one-database-shared-vault) | Fixed |
+| 2 | Rewrite requirement 5: Console reads the existing `MPSCerts` in place, rather than seeding it from Console's root certificate. Add the fail-fast rule, with no file-path or self-signed fallback | [3](#3-one-database-shared-vault) | Fixed |
+| 3 | Reword requirement 6 and the option 1 gap 1 so they stop naming Vault paths Console neither reads nor writes, and state the paths Console will use | [3](#3-one-database-shared-vault), [1](#option-1-rps-reads-from-consoles-api) | Fixed |
+| 4 | Replace the parity claim with a statement that the surface is wider than 2.x, listing what crosses it, and record the "8181 is never published to the host" invariant as a deployment requirement | [5](#5-trust-boundary) | Fixed |
+| 5 | Add the scaling position: single-instance Console for v3.0, or a device-affinity design replacing the MPS Router | new decision | Fixed |
+| 6 | Record that RPS's configuration API is withdrawn in the cloud profiles, with the field mapping ISVs need | [1](#1-console-owns-profiles-rps-orchestrates-provisioning) | Fixed |
+| 7 | Correct the roles diagram. Option 2's configuration read is drawn as an arrow into Console, but under option 2 RPS reads Console's database directly. As drawn, the two options are indistinguishable | [microservice roles](#microservice-roles-and-responsibilities) | Fixed |
+| 8 | Add the CIRA TLS handshake to the activation flow: Console loading `MPSCerts`, presenting the server certificate, and AMT validating it against the MPS root installed at activation. No diagram shows the certificate path, which is what brownfield reconnection depends on | [activation flow](#activation-flow), [certificate reuse](#certificate-reuse-is-the-brownfield-precondition) | Fixed |
+| 9 | Label the Vault edges. The component map and inter-service diagrams both draw `RPS --> Vault` and `Console --> Vault` unlabelled, so the `devices/{guid}` write-then-read handoff that [decision 3](#3-one-database-shared-vault) turns on is invisible | [component map](#component-map), [inter-service communication](#inter-service-communication) | Fixed |
+| 10 | Draw the device registration POST repeating in the activation flow. It appears once, which hides the duplicate registration that the upsert requirement in [decision 4](#4-device-api-compatibility) exists to handle | [activation flow](#activation-flow) | Fixed |
+| 11 | Draw the v2 layout alongside the proposal in the database layouts diagram, or retitle it. The heading is plural and the lead-in compares two deployment modes, but only the proposal is drawn, and with the deployment profiles there are now three | [database layouts](#database-layouts) | Fixed |
+| 12 | Mark what the component map leaves implicit: that Console's CIRA listener is a single instance with no routing tier, and that `8181` is internal-only. Both are load-bearing and neither is visible | [component map](#component-map) | Fixed |
 
 Two verification tasks come with them, neither of which is an edit:
 
