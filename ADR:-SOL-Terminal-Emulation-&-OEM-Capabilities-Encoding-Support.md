@@ -1,5 +1,3 @@
-# ADR: SOL Terminal Emulation & OEM Capabilities Encoding Support
-
 ## Status
 **Proposed**
 
