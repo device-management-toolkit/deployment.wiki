@@ -24,8 +24,8 @@ To support both modern and legacy devices, console operators require the ability
 
 ## Decision Drivers
 * **Spike Objectives ([Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)):** Resolve character rendering distortions on Intel vPro and ISM devices without regressing legacy BIOS terminal rendering.
-* **Fidelity Across Generations:** Modern environments expect standard VT-UTF8, whereas legacy BIOS setup utilities depend heavily on CP437/PC-ANSI box-drawing characters or VT52 sequences.
-* **Split-Chunk Stream Safety:** Seamlessly buffer and stitch multi-byte characters split across chunk boundaries without leaking memory or corrupting succeeding sessions.
+* **Compatibility:** Modern environments expect standard VT-UTF8, whereas legacy BIOS setup utilities depend heavily on CP437/PC-ANSI box-drawing characters or VT52 sequences.
+* **Split-Chunk Stream Safety:** Buffer and stitch multi-byte characters split across chunk boundaries without leaking memory or corrupting succeeding sessions.
 * **Separation of Concerns:** Keep core byte decoding and emulation translations centralized within `ui-toolkit`, keeping `ui-toolkit-angular` and `ui-toolkit-react` wrappers lightweight.
 * **User Control & Fallback:** Support auto-negotiation via OEM capabilities while giving UI operators manual dropdown controls to override terminal emulation if firmware reports incorrect flags.
 
@@ -33,7 +33,7 @@ To support both modern and legacy devices, console operators require the ability
 
 ## Decisions
 
-### D1 — Represent Terminal Types via an Explicit Enum in `ui-toolkit`
+### D1 — Represent Terminal Types via an Enum in `ui-toolkit`
 Define a strongly typed enum matching the OEM capability bit definitions:
 
 ```typescript
