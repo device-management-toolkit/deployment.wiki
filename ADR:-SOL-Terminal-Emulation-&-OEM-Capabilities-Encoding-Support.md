@@ -141,4 +141,4 @@ The UI architecture will support capability-negotiated defaults alongside manual
 * [ui-toolkit PR #1800: UTF-8 Decoding Proof of Concept](https://github.com/device-management-toolkit/ui-toolkit/pull/1800)
 * [sample-web-ui PR #3510: Sample Web UI Integration POC](https://github.com/device-management-toolkit/sample-web-ui/pull/3510)
 * [Console Issue #530: BIOS Screen Distortion](https://github.com/device-management-toolkit/console/issues/530)
-* [ADR AMT22 Support Reference](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support)
+
