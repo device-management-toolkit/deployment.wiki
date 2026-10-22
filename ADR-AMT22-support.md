@@ -330,3 +330,61 @@ only thing that differs is which leaf is presented on which port.
 different sites, different operators, separate upgrade schedules, or a hard requirement to isolate legacy devices - the
 duplication is not an added cost, because it already exists. Treated as a customer decision rather than a product
 default.
+
+## Review Comments - Divneil
+
+[ADR Section 1.1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#11-csme-crypto-hardening-requirements)
+I would suggest to rephrase the table into 3 columns for better clarity. One of the examples below.
+|AMT22 Changes| DMT Component(s) Impacted | Impact|
+| -------- | -------- | -------- |
+| TLS Cipher Suite Dropped (TLS_RSA_WITH_AES_128_GCM_SHA256 / TLS_AES_128_GCM_SHA256) | MPS, rpc-go | To be decided??
+
+1. There are 2 points here:
+  - MPS impact: I believe none
+    - AMT is TLS client of MPS, and if AMT stops some ciphers and MPS is changed in response to that, how will the earlier AMT devices function?
+    - Does AMT now supports TLS1.3?
+  -  rpc-go impact: I believe none
+     - rpc-go is TLS client of AMT over LMS. So, the impact needs to be mentioned depending on the TLS version. go does not allow cipher suites modification for TLS1.3. So, if AMT stops some ciphers but still comply to the TLS specification, no impact either.
+
+2. MPS generates AMT22 and previous version compatible leaf certificates. Doesn't AMT support SNI to distinguish between correct endpoints rather than exposing 2 ports? 
+
+3. OK.
+
+4. RSA keysize should be specified as RSA3072. Do you mean that provisioning certificate should be bumped up to use RSA3072/SHA384 combination otherwise AMT22 will reject the ACM provisioning? Currently D2 checks only the hash algorithm, not the key size.
+ 
+5.  Is a correlation being established between the provisioning certificate crypto and nonce signing? It reads as if customers need 2 provisioning certificates, RSA2048/SHA256 and RSA3072/SHA384. Doesn't one RSA3072/SHA384 provisioning certificate work? Its RSA3072 key could sign the nonce over SHA256 for earlier AMT versions.
+
+6. Maps to point 4.
+
+7. This impacts the provisioning certificate so maps to point 4.
+
+8. This either looks like leaf certificate or provisioning certificate. Pls clarify. Also, does this ADR local rpc-go functionality?
+
+9. Looks Duplicate of point 4. What is primary driver?
+
+[ADR Section 1.2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#12-dice-support)
+- Pls do specify that the scope of DICE is only to check if a genuine Intel platform is getting provisioned.
+- Is there more to it?
+
+[ADR Section 1.3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#13-firmware-reporting-the-csme-hardening)
+Pls state that this is a capability discovery of the AMT firmware and not a security obligation on the software layer, so, that the configuration criteria is met as per the firmware expectation. A misconfiguration gets rejected by AMT firmware, so, downgrading crypto capabilities cannot be performed by the software components driven configuration.
+
+Also, if the firmware upgrades of older platforms modifies this capability it could potentially breaks the existing systems, so, pls make sure that this could happen or not. A speculation brings uncertainity to the deployment
+
+[Section 2 D1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d1---crypto-policy-is-data-keyed-on-a-firmware-reported-capability-not-a-code-path)
+- Referring A3, the table is missing nonce sha. Also, if the AMT is clubbing the decision together, why is DMT choosing not to?
+- Is 802.1x authentication in scope? 
+
+[Section 2 D2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d2---refuse-an-incompatible-provisioning-certificate-before-anything-is-sent)
+- Pls remove the rejected content and republish (tagged: "Improvement - reject earlier")
+- If the content is to check the validity of the provisioning certificate, full chain needs to be parsed. Only checking the pfx certificate misaligns with AMT22 requirement of complete chain of higher crypto
+
+[Section 2 D3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d3---copy-the-elliptic-curve-device-key-into-the-leaf-without-parsing-it)
+- Pls move away for manually patching the undocumented way of supporting ecdsa with node-forge.
+
+[Section 2 D4](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d4---pin-the-intel-dice-subca-as-the-amt-22-trust-anchor)
+- Is there a plan to support with rpc-go?
+- Pls add the plan to provision and rotate subCA
+
+[Section 2 D6](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d6---onboarding-amt-22-is-a-two-sided-change-and-a-mixed-fleet-needs-two-mps-endpoints)
+- Pls refer earlier comment of exploring SNI usage
