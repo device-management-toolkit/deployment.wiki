@@ -331,7 +331,7 @@ different sites, different operators, separate upgrade schedules, or a hard requ
 duplication is not an added cost, because it already exists. Treated as a customer decision rather than a product
 default.
 
-## Review Comments - Divneil
+## 4. Review Comments - Divneil
 
 [ADR Section 1.1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#11-csme-crypto-hardening-requirements)
 I would suggest to rephrase the table into 3 columns for better clarity. One of the examples below.
