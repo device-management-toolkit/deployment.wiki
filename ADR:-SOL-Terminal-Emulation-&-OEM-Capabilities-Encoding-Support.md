@@ -9,7 +9,7 @@ As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-tool
 1. **Multi-byte UTF-8 split across chunks:** Network packets and WebSocket chunks may break multi-byte UTF-8 characters across boundaries, causing chunk-by-chunk decoders to treat partial trailing bytes as invalid sequences.
 2. **Character set and emulation mismatches:** Legacy BIOS setup screens transmit OEM terminal emulation types (such as PC-ANSI single-byte high-ASCII box-drawing characters like `0xDA`, `0xC4`, `0xBF`), but the toolkit blindly decodes them as UTF-8, resulting in garbled replacement glyphs (reported in [Console BIOS Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
 
-According to the Intel CSME/AMT Redirection specifications, the **2nd Byte of OEM Capabilities (Terminal Emulation)** defines the terminal emulation expected by the remote host:
+According to the [Intel CSME/AMT Redirection specification](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Fredirectionsolandstorageredirection.htm), the **2nd Byte of OEM Capabilities (Terminal Emulation)** defines the terminal emulation expected by the remote host:
 
 * **Bit 0:3 – Terminal Type:**
   * `1` – **VT52** (Basic monochrome)
