@@ -52,10 +52,50 @@ export enum SolTerminalType {
 ### D2 — Decouple Character Decoding from Terminal Sequence Emulation
 `TerminalDataProcessor` in `ui-toolkit` will manage both a stateful byte decoder and an emulation profile based on the active terminal mode:
 
-1. **VT-UTF8 Mode:** Employs a stateful stream decoder (`new TextDecoder('utf-8', { fatal: false })` using `{ stream: true }`). Trailing partial multi-byte sequences are retained between chunk boundaries and resolved with subsequent data.
-2. **PC-ANSI / CP437 Mode:** Maps single-byte high-ASCII characters (0x80–0xFF) directly to corresponding Unicode characters (e.g., box-drawing glyphs `┌`, `─`, `┐`, `│`) via a lookup table, preserving legacy BIOS setup screens.
-3. **VT52 Mode:** Decodes 7-bit ASCII and maps legacy 2-byte escape sequences (`<ESC>A` through `<ESC>K`) into standard xterm-compatible cursor movement sequences.
+1. **VT-UTF8 Mode (OEM Bit 0:3 = 3):**
+   * **Why it is needed:** UTF-8 characters can take between 1 and 4 bytes. In network streaming, a packet or WebSocket chunk can end right in the middle of a multi-byte character (for example, receiving byte 1 of a 2-byte character in Chunk $A$, and byte 2 in Chunk $B$). A standard decoder like `Buffer.toString('utf-8')` fails on Chunk $A$ because the trailing byte looks like an invalid character, producing replacement symbols like  (`\uFFFD`).
+   * **How it works:** Employs a stateful stream decoder using native Web APIs:
+     ```typescript
+     this.decoder = new TextDecoder('utf-8', { fatal: false });
+     const text = this.decoder.decode(incomingChunk, { stream: true });
+     ```
+     Setting `{ stream: true }` instructs `TextDecoder` to hold any incomplete 1- to 3-byte sequence in memory at the end of the chunk instead of erroring out. When the subsequent chunk arrives, `TextDecoder` automatically prepends those held bytes to complete the character cleanly.
+   * **Sequence behavior:** Standard ANSI/ECMA-48 escape codes pass directly to `xterm.js`. For keyboard input, function key **F8** is mapped to the OEM sequence expected by pre-boot menus (such as `<ESC>Oq`).
 
+2. **PC-ANSI / CP437 Mode (OEM Bit 0:3 = 4):**
+   * **Why it is needed:** Legacy BIOS configuration utilities (such as Aptio, Phoenix, or Insyde BIOS setup screens) do not use multi-byte UTF-8. Instead, they use IBM Code Page 437 (DOS character set), where single bytes between `0x80` and `0xFF` represent box borders, lines, corners, and blocks. If the decoder treats these bytes as UTF-8, they violate UTF-8 encoding rules and fail to display, collapsing menus and dialog borders ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+   * **How it works:** Instead of UTF-8 decoding, incoming bytes are processed byte-by-byte:
+     * Standard ASCII bytes (`0x00`–`0x7F`): Converted to standard characters.
+     * High-ASCII bytes (`0x80`–`0xFF`): Mapped directly to their equivalent Unicode box-drawing characters using a static lookup table before sending the string to `xterm.js`:
+       * `0xDA` $\rightarrow$ `┌` (Top-left corner, `\u250C`)
+       * `0xBF` $\rightarrow$ `┐` (Top-right corner, `\u2510`)
+       * `0xC0` $\rightarrow$ `└` (Bottom-left corner, `\u2514`)
+       * `0xD9` $\rightarrow$ `┘` (Bottom-right corner, `\u2518`)
+       * `0xC4` $\rightarrow$ `─` (Horizontal border, `\u2500`)
+       * `0xB3` $\rightarrow$ `│` (Vertical border, `\u2502`)
+       * `0xC5` $\rightarrow$ `┼` (Cross intersection, `\u253C`)
+       * `0xCD` $\rightarrow$ `═` (Double horizontal border, `\u2550`)
+       * `0xBA` $\rightarrow$ `║` (Double vertical border, `\u2551`)
+       * `0xDB` $\rightarrow$ `█` (Full solid block, `\u2588`)
+   * **Sequence behavior:** PC-ANSI color attributes (`<ESC>[3Xm`, `<ESC>[4Xm`) and standard cursor movements are already recognized by `xterm.js` and pass through without modification.
+
+3. **VT52 Mode (OEM Bit 0:3 = 1):**
+   * **Why it is needed:** VT52 is a vintage terminal standard that predates modern ANSI (`xterm.js`). It uses compact 2-byte escape codes (like `<ESC>A` instead of ANSI `<ESC>[A`) and direct character-offset cursor coordinates (`<ESC>Y<row><col>`). Because `xterm.js` only understands ANSI/ECMA-48 escape sequences, raw VT52 streams result in unhandled text and failed cursor jumps.
+   * **How it works:** Bytes are decoded as standard 7-bit ASCII (`byte & 0x7F`). `TerminalDataProcessor` runs a lightweight translator that intercepts VT52 commands and converts them into the ANSI equivalents that `xterm.js` expects:
+     * `<ESC>A` (Cursor Up) $\rightarrow$ `<ESC>[A`
+     * `<ESC>B` (Cursor Down) $\rightarrow$ `<ESC>[B`
+     * `<ESC>C` (Cursor Right) $\rightarrow$ `<ESC>[C`
+     * `<ESC>D` (Cursor Left) $\rightarrow$ `<ESC>[D`
+     * `<ESC>H` (Cursor Home) $\rightarrow$ `<ESC>[H`
+     * `<ESC>I` (Reverse Line Feed) $\rightarrow$ `<ESC>M`
+     * `<ESC>J` (Clear to End of Screen) $\rightarrow$ `<ESC>[J`
+     * `<ESC>K` (Clear to End of Line) $\rightarrow$ `<ESC>[K`
+     * `<ESC>Y<row><col>` (Direct Cursor Jump) $\rightarrow$ `<ESC>[{row - 31};{col - 31}H`
+   * **Keyboard input:** Translates local arrow keys back into VT52 sequences (`<ESC>A`–`<ESC>D`) when sent upstream to the host.
+
+4. **VT100+ Mode (OEM Bit 0:3 = 2):**
+   * **Why it is needed:** Provided for backward compatibility on older firmware (Intel CSME < 14.0). It behaves identically to standard VT100/ANSI with extended function keys F5–F14.
+   * **Behavior:** On modern platforms (Intel CSME $\ge 14.0$), this mode is deprecated by firmware. If encountered, `TerminalDataProcessor` logs a deprecation warning and operates with standard ANSI handling.
 ---
 
 ### D3 — Implement Safe Buffer Lifecycle and Memory Guardrails
