@@ -1,55 +1,42 @@
+# ADR: SOL Terminal Emulation & OEM Capabilities Encoding Support
+
 ## Status
 **Proposed**
 
 ## Context
-Serial-over-LAN (SOL) redirection on Intel vPro and ISM devices transmits text and control sequences from remote platforms during BIOS POST and runtime execution. Currently, `ui-toolkit` decodes incoming SOL data before passing it down to frontend component wrappers (`ui-toolkit-angular`, `ui-toolkit-react`) and consumer applications (such as `sample-web-ui` and `console`).
+Serial-over-LAN (SOL) redirection on Intel vPro and ISM platforms transmits console text and terminal control sequences between the remote target's firmware/operating system and the management console. Currently, `ui-toolkit` acts as the intermediary processor between the redirection WebSocket stream and the terminal display component (`xterm.js`), which is consumed by frontend component libraries (`ui-toolkit-angular`, `ui-toolkit-react`) and applications (`sample-web-ui`, `console`).
 
-As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855) and [ui-toolkit Issue #1768](https://github.com/device-management-toolkit/ui-toolkit/issues/1768), character rendering corruptions occur under two primary conditions:
+As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855) and [ui-toolkit Issue #1768](https://github.com/device-management-toolkit/ui-toolkit/issues/1768), character corruption occurs under two primary operational scenarios:
 
-1. **Multi-byte UTF-8 split across chunks:** Network packets and WebSocket chunks may break multi-byte UTF-8 characters across boundaries, causing chunk-by-chunk decoders to treat partial trailing bytes as invalid sequences.
-2. **Character set and emulation mismatches:** Legacy BIOS setup screens transmit OEM terminal emulation types (such as PC-ANSI single-byte high-ASCII box-drawing characters like `0xDA`, `0xC4`, `0xBF`), but the toolkit blindly decodes them as UTF-8, resulting in garbled replacement glyphs (reported in [Console BIOS Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+1. **Chunk-Boundary Multi-Byte Fragmentation:** Network packets and WebSocket frames fragment multi-byte UTF-8 sequences (2 to 4 bytes). If an incoming frame cuts off mid-character, standard stateless decoders treat trailing bytes as illegal sequences, emitting `\uFFFD` replacement symbols.
+2. **Terminal Emulation and Character Set Mismatches:** Legacy BIOS POST and configuration setup utilities output single-byte extended ASCII (Code Page 437) to render menus, dialog boundaries, and drop shadows (e.g., `0xDA`, `0xC4`, `0xBF`). When parsed as UTF-8, these single bytes violate UTF-8 leading-byte rules, corrupting screen layout ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
 
-According to the [Intel CSME/AMT Redirection specification](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Fredirectionsolandstorageredirection.htm), the **2nd Byte of [OEMCapabilities2](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Famtinformationtableparameterdefinitions.htm) (Terminal Emulation)** defines the terminal emulation expected by the remote host:
+The [Intel CSME/AMT Redirection specification](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Fredirectionsolandstorageredirection.htm) establishes that the host communicates its expected terminal format through the **2nd Byte of [OEM Capabilities](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Famtinformationtableparameterdefinitions.htm) (Terminal Emulation)**:
 
-* **Bit 0:3 – Terminal Type:**
-  * `1` – **VT52** (Basic monochrome)
-  * `2` – **VT100+** (Adds function keys F5–F14; *Note: Deprecated/unsupported in CSME 14.0 and later*)
-  * `3` – **VT-UTF8** (Adds function key F8; standard streaming UTF-8)
-  * `4` – **PC-ANSI** (Standard PC-ANSI / Code Page 437 box-drawing characters)
-  * `5 and higher` – *Reserved for future definitions*
+* **Bit 0:3 – Emulation Profile:**
+  * `1` – **VT52** (Standard monochrome, 2-byte escape grammar)
+  * `2` – **VT100+** (ANSI/VT100 baseline with function keys F5–F14; *Note: Deprecated and unsupported in Intel CSME 14.0 and later*)
+  * `3` – **VT-UTF8** (Standard streaming UTF-8 Unicode stream with OEM function key F8 mapping)
+  * `4` – **PC-ANSI** (IBM PC-compatible ANSI sequence set with Code Page 437 box-drawing glyphs)
+  * `5–15` – *Reserved for future architecture definitions*
 
-To support both modern and legacy devices, console operators require the ability to configure or override the terminal emulation type directly from the UI, with sensible automatic defaults derived from device OEM capabilities.
+Console operators must have access to accurate default rendering negotiated from hardware capability bits, paired with runtime UI controls to override the terminal mode when legacy firmware communicates invalid or incomplete capability descriptors.
 
 ---
 
 ## Decision Drivers
-* **Spike Objectives ([Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)):** Resolve character rendering distortions on Intel vPro and ISM devices without regressing legacy BIOS terminal rendering.
-* **Compatibility:** Modern environments expect standard VT-UTF8, whereas legacy BIOS setup utilities depend heavily on CP437/PC-ANSI box-drawing characters or VT52 sequences.
-* **Split-Chunk Stream Safety:** Buffer and stitch multi-byte characters split across chunk boundaries without leaking memory or corrupting succeeding sessions.
-* **Separation of Concerns:** Keep core byte decoding and emulation translations centralized within `ui-toolkit`, keeping `ui-toolkit-angular` and `ui-toolkit-react` wrappers lightweight.
-* **User Control & Fallback:** Support auto-negotiation via OEM capabilities while giving UI operators manual dropdown controls to override terminal emulation if firmware reports incorrect flags.
+* **Spike Objectives ([Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)):** Define an end-to-end decoding and sequence translation flow for Intel vPro and ISM devices that fixes multi-byte chunk corruption while preserving legacy BIOS display rendering.
+* **Preserve Component Boundaries:** Keep decoding logic inside `TerminalDataProcessor` in `ui-toolkit` so downstream consumers (`ui-toolkit-angular`, `ui-toolkit-react`, `sample-web-ui`) remain clean wrappers.
+* **Avoid Screen Distortion in Legacy BIOS:** Ensure DOS-style box-drawing characters in BIOS setup menus render correctly as crisp Unicode lines instead of broken question marks or replacement symbols.
+* **Handle Network Chunks Safely:** Ensure trailing bytes cut across network packets do not crash the decoder or leak memory.
+* **Operator Flexibility:** Allow users to manually change the emulation mode in the UI if the device reports incorrect capabilities.
 
 ---
 
 ## Decisions
 
-### D1 — Represent Terminal Types via an Enum in `ui-toolkit`
-Define a strongly typed enum matching the OEM capability bit definitions:
+### D1 — Decouple Character Decoding from Terminal Sequence Emulation
 
-```typescript
-export enum SolTerminalType {
-  VT52 = 1,
-  VT100Plus = 2, // Deprecated in CSME >= 14.0; maintained for backwards compatibility
-  VTUTF8 = 3,
-  PCANSI = 4
-}
-```
-
-* Deprecation metadata and UI annotations will flag `VT100Plus` as unavailable or deprecated for CSME >= 14.0 platforms.
-
----
-
-### D2 — Decouple Character Decoding from Terminal Sequence Emulation
 `TerminalDataProcessor` in `ui-toolkit` will manage both a stateful byte decoder and an emulation profile based on the active terminal mode:
 
 1. **VT-UTF8 Mode (OEM Bit 0:3 = 3):**
@@ -96,24 +83,64 @@ export enum SolTerminalType {
 4. **VT100+ Mode (OEM Bit 0:3 = 2):**
    * **Why it is needed:** Provided for backward compatibility on older firmware (Intel CSME < 14.0). It behaves identically to standard VT100/ANSI with extended function keys F5–F14.
    * **Behavior:** On modern platforms (Intel CSME $\ge 14.0$), this mode is deprecated by firmware. If encountered, `TerminalDataProcessor` logs a deprecation warning and operates with standard ANSI handling.
----
-
-### D3 — Implement Safe Buffer Lifecycle and Memory Guardrails
-To address vulnerabilities identified during review of [PR #1800](https://github.com/device-management-toolkit/ui-toolkit/pull/1800):
-* **Hard Buffer Boundary:** The cache for split trailing bytes is capped at 3 bytes (the maximum possible incomplete prefix for a 4-byte UTF-8 character). If an invalid sequence persists beyond this boundary, the buffer is purged, a replacement character (`\uFFFD`) is output, and the state resets.
-* **Session Lifecycle Hook (`reset()`):** An explicit `.reset()` method flushes all cached state upon WebSocket disconnects, session renegotiation, or terminal type switching, preventing stale bytes from bleeding into new sessions.
 
 ---
 
-### D4 — Dynamic UI Configuration and Selection
-The UI architecture will support capability-negotiated defaults alongside manual operator overrides:
-* **Default Negotiation:** When the redirector completes the capability handshake, the initial terminal emulation type defaults to the value parsed from Bit 0:3 of the 2nd Byte of OEM Capabilities.
-* **UI Selector:** A dropdown menu is exposed in the terminal toolbar across consumer applications (`sample-web-ui`, `console`) displaying:
-  * `VT-UTF8` (Default for modern firmware)
-  * `PC-ANSI` (Recommended for BIOS setup menus)
-  * `VT52`
-  * `VT100+` (Marked as "Legacy only (< CSME 14)")
-* Dynamic selection changes take effect immediately on `TerminalDataProcessor` without restarting or dropping the underlying WebSocket redirector connection.
+### D2 — Dynamic UI Configuration and Selection
+
+The UI architecture provides automatic capability negotiation alongside real-time manual operator controls across consumer applications (`sample-web-ui`, `console`):
+
+1. **Capability Handshake & Auto-Negotiation:**
+   * **Backend Transparency (MPS / Console):** MPS operates as a transparent TCP/WebSocket proxy and does not inspect redirection payload bytes. The OEM Capabilities structure is already transmitted over the wire by the AMT/CSME firmware today; no backend additions or API modifications are required on MPS.
+   * **Client Extraction in `ui-toolkit`:** During the Intel AMT Redirection handshake (receiving `Start Channel Reply` `0x21` for SOL), `AMTRedirector` inspects the 2nd Byte of OEM Capabilities.
+   * **Bitmask Parsing:** The lower 4 bits are isolated via bitmasking:
+     ```typescript
+     const oemTerminalCode = oemCapabilitiesByte & 0x0F;
+     ```
+   * **Initial Mapping:**
+     * `0x01` $\rightarrow$ Initializes `SolTerminalType.VT52`
+     * `0x02` $\rightarrow$ Initializes `SolTerminalType.VT100Plus` (if firmware CSME < 14.0)
+     * `0x03` $\rightarrow$ Initializes `SolTerminalType.VTUTF8` (Modern default)
+     * `0x04` $\rightarrow$ Initializes `SolTerminalType.PCANSI` (BIOS default)
+   * **Fallback Heuristic:** If Bit 0:3 is `0` (unspecified) or $\ge 5$ (reserved for future definitions), the client defaults safely to `SolTerminalType.VTUTF8` and logs a debug notice.
+
+2. **UI Selector & Toolbar Presentation:**
+   * **Placement:** Exposed as a compact `<select>` or dropdown component in the SOL header/action bar directly adjacent to terminal power controls and connection status indicators.
+   * **Display Items & Hints:**
+     * `VT-UTF8` — "Modern Linux/Windows, UEFI Shell (Default)"
+     * `PC-ANSI` — "Legacy BIOS Setup Menus (CP437 Box-Drawing)"
+     * `VT52` — "Basic Monochrome Serial"
+     * `VT100+` — "Legacy only (< CSME 14)" (Visually flagged or disabled when connected to CSME $\ge 14.0$)
+   * **Negotiation Indicator:** Displays an "Auto" badge when the active selection matches the hardware-negotiated OEM capability, switching to "Manual Override" if an operator changes the dropdown.
+
+3. **Runtime Non-Destructive Switching:**
+   * **Component Flow:** Dropdown change event $\rightarrow$ UI wrapper binding (`(terminalTypeChange)` in Angular / `onTerminalTypeChange` in React) $\rightarrow$ calls `terminalDataProcessor.setTerminalType(selectedType)`.
+   * **Zero Socket Disruption:** The underlying WebSocket and TCP redirection session are **not** disconnected, restarted, or interrupted.
+   * **State Buffer Flush:** Calling `setTerminalType()` immediately triggers internal cleanup (`this.reset()`):
+     * Empties any pending 1- to 3-byte partial UTF-8 cache to prevent stale byte contamination.
+     * Re-binds the active parser without wiping the rendered screen buffer in `xterm.js`.
+   * **Upstream Keyboard Switching:** The keyboard input handler instantaneously updates its keymap (e.g., swapping VT52 2-byte arrow keys or VT-UTF8 OEM function key mappings) for all subsequent keystrokes sent to the remote host.
+
+---
+
+## Implementation & Technical Specifications
+
+### Strongly Typed Terminal Enumeration (`ui-toolkit`)
+To establish a clear contract across the toolkit and consumer layers, terminal modes are declared via an explicit enum matching the OEM capability values:
+
+```typescript
+export enum SolTerminalType {
+  VT52 = 1,
+  VT100Plus = 2, // Deprecated in Intel CSME >= 14.0
+  VTUTF8 = 3,
+  PCANSI = 4
+}
+```
+
+### Buffer Lifecycle Controls & Memory Safety
+To prevent stale byte bleed, memory leaks, or corrupted decoding states across stream lifecycles:
+* **Hard 3-Byte Buffer Ceiling:** Because valid UTF-8 sequences are at most 4 bytes long, incomplete fragments stored across chunks can never exceed 3 bytes. If a buffer reaches 4 bytes without resolving a valid sequence, the processor flushes `\uFFFD`, discards the invalid sequence, and resets the cache.
+* **Deterministic Session Reset (`reset()`):** `TerminalDataProcessor` exposes an explicit `.reset()` method invoked whenever the SOL WebSocket disconnects, reconnects, or when the operator switches the terminal emulation mode in the UI.
 
 ---
 
@@ -122,9 +149,9 @@ The UI architecture will support capability-negotiated defaults alongside manual
 ```
 ┌────────────────────────────────────────────────────────┐
 │               Consumer UI / Sample Web UI              │
-│     [ Terminal Selector: VT-UTF8 | PC-ANSI | VT52 ]    │
+│     [ Emulation Selector: VT-UTF8 | PC-ANSI | VT52 ]   │
 └──────────────────────────┬─────────────────────────────┘
-                           │ (Input / Property Change)
+                           │ (Input / User Selection)
 ┌──────────────────────────▼─────────────────────────────┐
 │       ui-toolkit-angular / ui-toolkit-react Wrappers   │
 └──────────────────────────┬─────────────────────────────┘
@@ -134,18 +161,19 @@ The UI architecture will support capability-negotiated defaults alongside manual
 │  ┌──────────────────────────────────────────────────┐  │
 │  │             TerminalDataProcessor                │  │
 │  │                                                  │  │
-│  │   Incoming Chunks ──► [ Stateful Stream Cache ]  │  │
+│  │   Incoming Chunks ──► [ Stateful Stream Buffer ] │  │
 │  │                                │                 │  │
-│  │                      Active Decoder Match        │  │
-│  │                     ┌──────────┴──────────┐      │  │
-│  │                     ▼                     ▼      │  │
-│  │                [VT-UTF8]             [PC-ANSI]   │  │
-│  └─────────────────────┬─────────────────────┬──────┘  │
-└────────────────────────┼─────────────────────┼─────────┘
-                         ▼                     ▼
-             ┌─────────────────────────────────────┐
-             │       xterm.js Terminal Display     │
-             └─────────────────────────────────────┘
+│  │                     Active Emulation Mode        │  │
+│  │            ┌───────────────────┼───────────────┐ │  │
+│  │            ▼                   ▼               ▼ │  │
+│  │       [ VT-UTF8 ]        [ PC-ANSI ]       [ VT52 ]││
+│  │     TextDecoder Stream  CP437 Table Map   ANSI Trans││
+│  └────────────┬───────────────────┬───────────────┬─┘  │
+└───────────────┼───────────────────┼───────────────┼────┘
+                ▼                   ▼               ▼
+    ┌───────────────────────────────────────────────────┐
+    │              xterm.js Terminal Display            │
+    └───────────────────────────────────────────────────┘
 ```
 
 ---
@@ -153,32 +181,33 @@ The UI architecture will support capability-negotiated defaults alongside manual
 ## Consequences
 
 ### Positive
-* **Resolves Issue #1855:** Eliminates character corruption caused by multi-byte UTF-8 splits across network packets.
-* **Preserves Legacy Compatibility:** Restores accurate layout and line drawing for console BIOS setup menus ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
-* **Specification Compliance:** Aligns terminal handling with Intel CSME/AMT Redirection OEM capability bit specifications.
-* **Manual Recovery Path:** Enables operators to override emulation if BIOS firmware misreports capabilities.
+* **Resolves Issue #1855:** Stateful streaming prevents multi-byte character corruption across split network packets.
+* **Restores BIOS Setup Screen Fidelity:** Direct CP437 mapping ensures legacy setup menus, borders, and dialogs render as clean box lines instead of corrupt symbols ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+* **Standard Compliant:** Adheres directly to Intel AMT/CSME OEM Capabilities specifications.
+* **Operator Flexibility:** If firmware negotiates an incorrect terminal mode, the operator can switch modes instantly via the UI dropdown.
 
 ### Negative / Trade-offs
-* **Encoding Lookup Table:** Requires embedding a lightweight CP437-to-Unicode conversion mapping inside `ui-toolkit` for browser environments lacking native CP437 `TextDecoder` support.
-* **Coordinated Rollout:** Requires staged version bumps across multiple downstream repositories.
+* **CP437 Lookup Table:** Requires embedding a static 128-entry Unicode character lookup array in `ui-toolkit`.
+* **Multi-Package Release Dependency:** Changes must be released in order: `ui-toolkit` $\rightarrow$ `ui-toolkit-angular` / `ui-toolkit-react` $\rightarrow$ `sample-web-ui`.
 
 ---
 
-## Repository Implementation & Rollout Plan
+## Implementation & Release Plan
 
-| Step | Repository | Scope of Changes |
+| Step | Repository | Scope of Work |
 | :--- | :--- | :--- |
-| **1** | `ui-toolkit` | Implement `SolTerminalType`, update `TerminalDataProcessor` with stateful `TextDecoder`, add CP437 mapping, introduce `setTerminalType()` and `reset()`. |
-| **2** | `ui-toolkit-angular` | Update `ui-toolkit` dependency; expose `terminalType` `@Input()` and change emitter. |
-| **3** | `ui-toolkit-react` | Update `ui-toolkit` dependency; expose `terminalType` prop and event callback. |
-| **4** | `sample-web-ui` & `console` | Upgrade wrapper dependencies; add terminal selection dropdown in the SOL action bar. |
+| **Step 1** | `ui-toolkit` | Add `SolTerminalType` enum, implement `TerminalDataProcessor` modes (VT-UTF8 streaming, CP437 lookup map, VT52 sequence translation), add buffer guardrails and `.reset()`. |
+| **Step 2** | `ui-toolkit-angular` | Update `ui-toolkit` dependency; expose `@Input() terminalType` and change emitter on the SOL component. |
+| **Step 3** | `ui-toolkit-react` | Update `ui-toolkit` dependency; expose `terminalType` prop and change handlers. |
+| **Step 4** | `sample-web-ui` & `console` | Update toolkit dependencies; add terminal selection dropdown in the SOL header/toolbar; bind selection to the terminal session. |
 
 ---
 
 ## References
 * [ui-toolkit Issue #1855: Spike: Investigate SOL Character Decoding](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)
-* [ui-toolkit Issue #1768: Character Rendering Distortion](https://github.com/device-management-toolkit/ui-toolkit/issues/1768)
+* [ui-toolkit Issue #1768: Root Terminal Character Display Issue](https://github.com/device-management-toolkit/ui-toolkit/issues/1768)
 * [ui-toolkit PR #1800: UTF-8 Decoding Proof of Concept](https://github.com/device-management-toolkit/ui-toolkit/pull/1800)
 * [sample-web-ui PR #3510: Sample Web UI Integration POC](https://github.com/device-management-toolkit/sample-web-ui/pull/3510)
 * [Console Issue #530: BIOS Screen Distortion](https://github.com/device-management-toolkit/console/issues/530)
+
 
