@@ -1,3 +1,7 @@
+*Note: the links and images in this document may point to external sources. Please review them before opening.*
+
+# ADR: SOL Terminal Emulation & OEM Capabilities Encoding Support
+
 ## Status
 
 **Proposed**
@@ -6,52 +10,34 @@
 
 Serial-over-LAN (SOL) redirection on Intel vPro and ISM platforms transmits console text and terminal control sequences between the remote target's firmware/operating system and the management console. Currently, `ui-toolkit` acts as the intermediary processor between the redirection WebSocket stream and the terminal display component (`xterm.js`), which is consumed by frontend component libraries (`ui-toolkit-angular`, `ui-toolkit-react`) and applications (`sample-web-ui`, `console`).
 
-As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855) and [ui-toolkit Issue #1768](https://github.com/device-management-toolkit/ui-toolkit/issues/1768), character corruption occurs under two primary operational scenarios:
+As tracked in [[ui-toolkit Issue #1855](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fissues%2F1855)](https://github.com/device-management-toolkit/ui-toolkit/issues/1855) and [[ui-toolkit Issue #1768](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fissues%2F1768)](https://github.com/device-management-toolkit/ui-toolkit/issues/1768), character corruption occurs under two primary operational scenarios:
 
 1. **Chunk-Boundary Multi-Byte Fragmentation:** Network packets and WebSocket frames fragment multi-byte UTF-8 sequences (2 to 4 bytes). If an incoming frame cuts off mid-character, standard stateless decoders treat trailing bytes as illegal sequences, emitting `\uFFFD` replacement symbols.
 
-2. **Terminal Emulation and Character Set Mismatches:** Legacy BIOS POST and configuration setup utilities output single-byte extended ASCII (Code Page 437) to render menus, dialog boundaries, and drop shadows (e.g., `0xDA`, `0xC4`, `0xBF`). When parsed as UTF-8, these single bytes violate UTF-8 leading-byte rules, corrupting screen layout ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+2. **Terminal Emulation and Character Set Mismatches:** Legacy BIOS POST and configuration setup utilities output single-byte extended ASCII (Code Page 437) to render menus, dialog boundaries, and drop shadows (e.g., `0xDA`, `0xC4`, `0xBF`). When parsed as UTF-8, these single bytes violate UTF-8 leading-byte rules, corrupting screen layout ([[Console Issue #530](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fconsole%2Fissues%2F530)](https://github.com/device-management-toolkit/console/issues/530)).
 
-The Intel CSME/AMT Redirection specification establishes that the host communicates its expected terminal format through the **2nd Byte of OEM Capabilities (Terminal Emulation)**:
+### Spike Test Findings: Automatic OEM Detection Not Demonstrated
 
-* **Bit 0:3 – Emulation Profile:**
+While the Intel CSME/AMT Redirection specification describes a **2nd Byte of OEM Capabilities (Terminal Emulation)** intended to indicate the expected terminal type (1 = VT52, 2 = VT100+, 3 = VT-UTF8, 4 = PC-ANSI), **empirical testing across three physical test devices (spanning Intel vPro and ISM platforms) did not demonstrate automatic OEM detection on any of them**. 
 
-  * `1` – **VT52** (Standard monochrome, 2-byte escape grammar)
+In practice, the redirection channel negotiation packets returned from the tested devices did not supply actionable, reliable terminal emulation capability descriptors. As a result, **automatic OEM terminal detection cannot be treated as an available capability**, and the system architecture must not rely on hardware capability handshakes to establish the correct terminal emulation mode.
 
-  * `2` – **VT100+** (ANSI/VT100 baseline with function keys F5–F14; *Note: Deprecated and unsupported in Intel CSME 14.0 and later*)
+### Prior Art & Validation from MeshCommander
 
-  * `3` – **VT-UTF8** (Standard streaming UTF-8 Unicode stream with OEM function key F8 mapping)
+The test findings directly validate the engineering choices made in MeshCommander (`amtterminal.js`):
 
-  * `4` – **PC-ANSI** (IBM PC-compatible ANSI sequence set with Code Page 437 box-drawing glyphs)
-
-  * `5–15` – *Reserved for future architecture definitions*
-
----
-
-## Comparative Analysis: Proposed Architecture vs. MeshCommander Approach
-
-MeshCommander (`amtterminal.js`) serves as notable prior art. In MeshCommander, terminal emulation modes (VT100, PC-ANSI, VT-UTF8) can be manually switched by the user, successfully clearing visual distortion on legacy screens. During this spike, we evaluated whether to adopt MeshCommander's approach directly or proceed with the newly proposed architecture.
-
-### Architectural Evaluation Matrix
-
-| Evaluation Vector | MeshCommander Approach | Proposed Architecture | Architectural Justification |
-| :--- | :--- | :--- | :--- |
-| **Initial User Experience** | **Exclusively Manual.** The user must know the target state in advance and manually click buttons to select the right emulation mode for every session. | **Auto-Negotiated with Manual Fallback.** Automatically detects and configures the terminal mode from OEM Capabilities Bit 0:3 on session start, while retaining a toolbar dropdown. | Eliminates repetitive manual user configuration for over 90% of sessions while maintaining an escape hatch for edge cases. |
-| **Multi-Byte Chunk Splitting** | **Vulnerable.** Relies on ad-hoc JavaScript byte loops. Multi-byte UTF-8 sequences cut across TCP/WebSocket packet boundaries risk emitting `\uFFFD` replacement symbols. | **Modern Streaming Web API.** Uses `TextDecoder('utf-8', { fatal: false })` with `{ stream: true }` and an explicit 3-byte ceiling buffer guardrail. | Directly resolves the primary bug tracked in [Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855) natively at the browser runtime level without brittle custom accumulators. |
-| **Terminal Rendering Engine** | **Custom Bespoke Emulator.** Uses custom Canvas/DOM rendering routines written over a decade ago (`amtterminal.js`). | **Industry Standard (`xterm.js`).** Decouples character/sequence decoding in `ui-toolkit` and delegates rendering to `xterm.js`. | `xterm.js` is actively maintained, battle-tested across thousands of production terminal products, and provides hardware acceleration and accessibility support. |
-| **Maintainability & Layering** | **Monolithic Coupling.** Redirection protocol, byte decoding, and UI canvas rendering are tightly coupled in a single script. | **Clean Modular Hierarchy.** Redirection (`AMTRedirector`) $\rightarrow$ Processor (`TerminalDataProcessor`) $\rightarrow$ UI Component (`ui-toolkit-angular`/`react`) $\rightarrow$ App (`sample-web-ui`). | Preserves strict separation of concerns, enabling isolated unit testing, clean component bindings, and reusable npm packages. |
-| **Session Lifecycle Safety** | **No Formal Memory Guardrails.** Unbounded accumulator buffers can leak memory or bleed stale bytes across reconnects. | **Strict Lifecycle Management.** Enforces a hard 3-byte cache limit and provides deterministic `.reset()` hooks on reconnect or mode change. | Prevents stale byte bleed and memory exhaustion in unstable network conditions. |
-
-### Architectural Conclusion
-Directly adopting MeshCommander's architecture is not recommended because it would reintroduce manual friction to every session, leave the split-chunk UTF-8 fragmentation issue unresolved, and bypass the modern `xterm.js` rendering pipeline. 
-
-Instead, the **proposed hybrid approach** adopts the core operational strength demonstrated by MeshCommander—providing a non-destructive manual dropdown to survive BIOS-to-OS boot transitions—while executing the decoding and sequence translation through modern Web Standards and the existing DMT layered architecture.
+* **Mandatory Manual Selection:** MeshCommander relied exclusively on user-selected terminal mode toggles (VT100, PC-ANSI, VT-UTF8) precisely because real-world firmware across device generations does not reliably broadcast terminal capability flags, and devices transition character sets mid-session during the boot lifecycle (e.g., CP437 during BIOS setup to UTF-8 in operating system loaders).
+* **Chunk Fragmentation Gap in MeshCommander:** While MeshCommander confirmed the necessity of manual mode switching, it relied on manual byte loops rather than modern streaming Web APIs (`TextDecoder` with `{ stream: true }`), leaving multi-byte split-chunk edge cases unaddressed.
 
 ---
 
 ## Decision Drivers
 
-* **Spike Objectives ([Issue #1855](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)):** Define an end-to-end decoding and sequence translation flow for Intel vPro and ISM devices that fixes multi-byte chunk corruption while preserving legacy BIOS display rendering.
+* **Spike Objectives ([[Issue #1855](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fissues%2F1855)](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)):** Define an end-to-end decoding and sequence translation flow for Intel vPro and ISM devices that fixes multi-byte chunk corruption while preserving legacy BIOS display rendering.
+
+* **Account for Hardware Reality:** Base the architecture on empirical test results showing that automatic OEM capability detection is **not demonstrated** on tested hardware, avoiding unverified protocol dependencies.
+
+* **Operator-Driven Control with Safe Defaults:** Default the terminal display to `VT-UTF8` (the modern standard for operating systems and UEFI consoles) while providing a real-time UI dropdown for operators to switch to `PC-ANSI` when accessing BIOS setup screens.
 
 * **Preserve Component Boundaries:** Keep decoding logic inside `TerminalDataProcessor` in `ui-toolkit` so downstream consumers (`ui-toolkit-angular`, `ui-toolkit-react`, `sample-web-ui`) remain clean wrappers.
 
@@ -59,7 +45,7 @@ Instead, the **proposed hybrid approach** adopts the core operational strength d
 
 * **Handle Network Chunks Safely:** Ensure trailing bytes cut across network packets do not crash the decoder or leak memory.
 
-* **Auto-Select with Operator Override:** Auto-detect the terminal type on session initialization using OEM Capabilities while providing a MeshCommander-style manual dropdown for runtime transitions.
+* **Phased Delivery Strategy:** Focus the initial pull request strictly on `TerminalDataProcessor` decoder strategies and public mode/reset APIs, decoupling display decoding from wire handshake changes and keyboard input mappings.
 
 ---
 
@@ -69,7 +55,7 @@ Instead, the **proposed hybrid approach** adopts the core operational strength d
 
 `TerminalDataProcessor` in `ui-toolkit` will manage both a stateful byte decoder and an emulation profile based on the active terminal mode.
 
-#### Mode 1: VT-UTF8 (OEM Bit 0:3 = 3)
+#### Mode 1: VT-UTF8 (Default Mode)
 
 * **Problem Solved:** UTF-8 characters require 1 to 4 bytes. When network frames cut off midway through a multi-byte character, standard stateless decoders treat trailing bytes as invalid, emitting `\uFFFD` replacement symbols.
 
@@ -82,11 +68,11 @@ const text = this.decoder.decode(incomingChunk, { stream: true });
 
 Setting `{ stream: true }` instructs `TextDecoder` to hold incomplete 1- to 3-byte sequences in memory across chunk boundaries and automatically prepend them to the next incoming chunk.
 
-* **Sequence & Keymap Behavior:** Standard ANSI/ECMA-48 escape codes pass directly to `xterm.js`. Upstream keyboard input maps function key **F8** to the OEM sequence expected by pre-boot menus (`<ESC>Oq`).
+* **Sequence Behavior:** Standard ANSI/ECMA-48 escape codes pass directly to `xterm.js`. Upstream keyboard mapping for function key **F8** (`<ESC>Oq`) is handled in the upstream keyboard layer.
 
-#### Mode 2: PC-ANSI / CP437 (OEM Bit 0:3 = 4)
+#### Mode 2: PC-ANSI / CP437 (Legacy BIOS Mode)
 
-* **Problem Solved:** Legacy BIOS setup utilities (Aptio, Phoenix, Insyde) output IBM Code Page 437 (DOS character set). Single bytes between `0x80` and `0xFF` represent box borders, corners, and blocks. Treating them as UTF-8 causes illegal-sequence decoding failures ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+* **Problem Solved:** Legacy BIOS setup utilities (Aptio, Phoenix, Insyde) output IBM Code Page 437 (DOS character set). Single bytes between `0x80` and `0xFF` represent box borders, corners, and blocks. Treating them as UTF-8 causes illegal-sequence decoding failures ([[Console Issue #530](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fconsole%2Fissues%2F530)](https://github.com/device-management-toolkit/console/issues/530)).
 
 * **Character Mapping Implementation:** Bytes are processed single-byte without UTF-8 parsing:
 
@@ -106,7 +92,7 @@ Setting `{ stream: true }` instructs `TextDecoder` to hold incomplete 1- to 3-by
 
 * **Sequence Behavior:** PC-ANSI color attributes (`<ESC>[3Xm`, `<ESC>[4Xm`) and standard cursor movements pass through directly to `xterm.js`.
 
-#### Mode 3: VT52 (OEM Bit 0:3 = 1)
+#### Mode 3: VT52 (Serial Mode)
 
 * **Problem Solved:** VT52 uses compact 2-byte escape codes (like `<ESC>A` instead of ANSI `<ESC>[A`) and character-offset cursor coordinates (`<ESC>Y<row><col>`). Because `xterm.js` expects ANSI/ECMA-48 sequences, raw VT52 streams produce corrupt output.
 
@@ -128,9 +114,7 @@ Setting `{ stream: true }` instructs `TextDecoder` to hold incomplete 1- to 3-by
 
   * `<ESC>Y<row><col>` (Jump) -> `<ESC>[{row - 31};{col - 31}H`
 
-* **Keyboard Input:** Translates local arrow keys back into VT52 codes (`<ESC>A` through `<ESC>D`) when transmitting upstream.
-
-#### Mode 4: VT100+ (OEM Bit 0:3 = 2)
+#### Mode 4: VT100+ (Legacy Mode)
 
 * **Compatibility Scope:** Retained for backward compatibility with older firmware (Intel CSME < 14.0).
 
@@ -138,37 +122,29 @@ Setting `{ stream: true }` instructs `TextDecoder` to hold incomplete 1- to 3-by
 
 ---
 
-### D2 — Dynamic UI Configuration and Selection
+### D2 — Dynamic UI Configuration and Selection (Operator-Driven with VT-UTF8 Default)
 
-The UI architecture implements a hybrid approach combining hardware auto-negotiation with runtime operator override.
+Because empirical testing demonstrated that automatic OEM capability detection is **not available or functional across tested vPro and ISM devices**, terminal emulation cannot be auto-negotiated. The architecture adopts an operator-driven selection model patterned after MeshCommander's proven approach:
 
-#### Part 1: Automatic Initialization via OEM Capabilities
+#### Part 1: Default Selection Baseline
 
-* **Backend Pass-Through (MPS / Console):** MPS acts as a transparent TCP/WebSocket proxy. The OEM Capabilities structure is already transmitted over the wire by Intel AMT during the SOL session setup; no backend MPS changes are required.
-
-* **Client Extraction in `ui-toolkit`:** During the SOL handshake (`Start Channel Reply` `0x21`), `AMTRedirector` reads the 2nd Byte of OEM Capabilities and masks the lower 4 bits:
-
-```typescript
-const oemTerminalCode = oemCapabilitiesByte & 0x0F;
-```
-
-* **Initial Mode Assignment:** Automatically selects `SolTerminalType.VT52` (1), `VT100Plus` (2), `VTUTF8` (3), or `PCANSI` (4). If Bit 0:3 is `0` or >= 5, it defaults to `VTUTF8`.
+* **Standard Default (`VT-UTF8`):** Sessions initialize unconditionally to `SolTerminalType.VTUTF8`. This ensures seamless, non-breaking support for modern Linux distributions, Windows console redirection, and UEFI shell environments out-of-the-box.
+* **No Unverified Protocol Dependencies:** No blocking dependencies are placed on redirection packet capability inspection or MPS backend state.
 
 #### Part 2: Operator Override Dropdown (MeshCommander Model)
 
-* **Toolbar Placement:** Exposed as a dropdown in the SOL action bar in `sample-web-ui` and `console`.
-
-* **Options:** `VT-UTF8` (Modern default), `PC-ANSI` (Legacy BIOS setup), `VT52` (Serial), and `VT100+` (Legacy < CSME 14).
-
-* **Status Badge:** Indicates "Auto (Negotiated)" when matching the hardware handshake, switching to "Manual" upon user override.
+* **Toolbar Placement:** Exposed as a compact `<select>` or dropdown component in the SOL header/action bar across consumer applications (`sample-web-ui` and `console`), situated next to terminal power and connection indicators.
+* **Selectable Modes:**
+  * `VT-UTF8` — "Modern OS / UEFI Shell (Default)"
+  * `PC-ANSI` — "Legacy BIOS Setup Menus (CP437 Box-Drawing)"
+  * `VT52` — "Basic Monochrome Serial"
+  * `VT100+` — "Legacy (< CSME 14)"
+* **User Workflow:** When an administrator opens a remote console session and enters the BIOS setup utility, observing corrupted box borders, they toggle the dropdown to `PC-ANSI` to instantly restore clean box lines. Once the machine boots into the OS, they toggle back to `VT-UTF8`.
 
 #### Part 3: Non-Destructive Runtime Switching
 
-* **No Connection Drop:** Changing the dropdown updates the decoding strategy on `TerminalDataProcessor` without resetting or disconnecting the WebSocket/TCP redirection stream.
-
-* **Safe Buffer Reset:** Calls `.reset()` to flush incomplete 1- to 3-byte partial character caches, avoiding stale byte pollution while retaining visible lines in `xterm.js`.
-
-* **Keymap Synchronization:** Immediately switches upstream keyboard encoding (e.g., swapping VT52 vs. ANSI arrow keys) for subsequent keystrokes.
+* **Zero Socket Disruption:** Toggling the dropdown invokes `terminalDataProcessor.setTerminalType(selectedType)` dynamically without dropping, restarting, or re-authenticating the underlying WebSocket or TCP redirector connection.
+* **Safe Buffer Reset:** Switching modes calls internal `.reset()`, clearing any pending 1- to 3-byte partial character caches to prevent byte pollution between modes while preserving existing text already rendered in `xterm.js`.
 
 ---
 
@@ -195,12 +171,13 @@ export enum SolTerminalType {
 
 ## Architecture Flow
 
-```text
+```
 ┌────────────────────────────────────────────────────────┐
 │               Consumer UI / Sample Web UI              │
 │     [ Emulation Selector: VT-UTF8 | PC-ANSI | VT52 ]   │
+│                (Defaults to VT-UTF8)                   │
 └──────────────────────────┬─────────────────────────────┘
-                           │ (Input / User Selection)
+                           │ (Operator Selection)
 ┌──────────────────────────▼─────────────────────────────┐
 │       ui-toolkit-angular / ui-toolkit-react Wrappers   │
 └──────────────────────────┬─────────────────────────────┘
@@ -227,47 +204,52 @@ export enum SolTerminalType {
 
 ---
 
-## Consequences
+## Phased Pull Request & Release Plan
 
-### Positive
+To minimize pull request complexity and deliver working fixes incrementally, the implementation is structured into focused phases:
 
-* **Resolves Issue #1855:** Stateful streaming prevents multi-byte character corruption across split network packets.
+### Phase 1: Core Decoder Strategies & Public Mode APIs (`ui-toolkit`) — *Current POC PR Scope*
+* **Target:** `TerminalDataProcessor` refactor (building on PR #1800).
+* **Deliverables:**
+  1. Add `SolTerminalType` enum.
+  2. Implement stateful `TextDecoder` streaming (`{ stream: true }`) for VT-UTF8.
+  3. Implement CP437 single-byte high-ASCII lookup map for PC-ANSI.
+  4. Implement VT52 2-byte escape translator.
+  5. Enforce 3-byte cache ceiling and `.reset()` lifecycle method.
+  6. Expose public `setTerminalType(type: SolTerminalType)` and `reset()` APIs on the processor.
+* **Test Scope:** Unit tests with mocked chunks validating split UTF-8 bytes, CP437 box drawing, and mode switching.
 
-* **Restores BIOS Setup Screen Fidelity:** Direct CP437 mapping ensures legacy setup menus, borders, and dialogs render as clean box lines instead of corrupt symbols ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
+### Phase 2: Wrapper & Application UI Integration — *Follow-up PRs*
+* **Target:** `ui-toolkit-angular`, `ui-toolkit-react`, `sample-web-ui`, and `console`.
+* **Deliverables:**
+  1. Expose `terminalType` `@Input()` / prop and change event emitters on wrapper components.
+  2. Add dropdown selector in SOL header toolbar with `VT-UTF8` as the default selection.
+  3. Wire selection changes directly to `terminalDataProcessor.setTerminalType()` for real-time switching.
 
-* **Standard Compliant:** Adheres directly to Intel AMT/CSME OEM Capabilities specifications.
+### Phase 3: Upstream Keystroke Translation — *Follow-up PR*
+* **Target:** Keyboard event handler in `ui-toolkit`.
+* **Deliverables:**
+  1. Translate arrow keys to VT52 escape codes (`<ESC>A`–`<ESC>D`) when VT52 is active.
+  2. Map function key F8 to OEM pre-boot sequence (`<ESC>Oq`).
 
-* **Best of Both Worlds:** Combines automatic hardware negotiation on startup with MeshCommander's proven manual override model for boot transitions.
-
-### Negative / Trade-offs
-
-* **CP437 Lookup Table:** Requires maintaining a static 128-entry Unicode character lookup array in `ui-toolkit`.
-
-* **Multi-Package Release Dependency:** Changes must be released in order: `ui-toolkit` -> `ui-toolkit-angular` / `ui-toolkit-react` -> `sample-web-ui`.
-
----
-
-## Implementation & Release Plan
-
-| Step | Repository | Scope of Work | 
-| :--- | :--- | :--- | 
-| **Step 1** | `ui-toolkit` | Add `SolTerminalType` enum, parse OEM Capability Byte 2 in `AMTRedirector`, implement `TerminalDataProcessor` modes (VT-UTF8 streaming, CP437 lookup map, VT52 sequence translation), add buffer guardrails and `.reset()`. | 
-| **Step 2** | `ui-toolkit-angular` | Update `ui-toolkit` dependency; expose `@Input() terminalType` and change emitter on the SOL component. | 
-| **Step 3** | `ui-toolkit-react` | Update `ui-toolkit` dependency; expose `terminalType` prop and change handlers. | 
-| **Step 4** | `sample-web-ui` & `console` | Update toolkit dependencies; add terminal selection dropdown in the SOL header/toolbar; bind selection to the terminal session. | 
+### Phase 4 (Optional / Exploratory): Re-evaluate OEM Detection Capabilities
+* **Target:** `AMTRedirector`.
+* **Scope:** Conduct further research if future platform generations or firmware versions demonstrate reliable OEM capability transmission during the SOL handshake.
 
 ---
 
 ## References
 
-* [ui-toolkit Issue #1855: Spike: Investigate SOL Character Decoding](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)
+* [[ui-toolkit Issue #1855: Spike: Investigate SOL Character Decoding](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fissues%2F1855)](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)
 
-* [ui-toolkit Issue #1768: Root Terminal Character Display Issue](https://github.com/device-management-toolkit/ui-toolkit/issues/1768)
+* [[ui-toolkit Issue #1768: Root Terminal Character Display Issue](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fissues%2F1768)](https://github.com/device-management-toolkit/ui-toolkit/issues/1768)
 
-* [ui-toolkit PR #1800: UTF-8 Decoding Proof of Concept](https://github.com/device-management-toolkit/ui-toolkit/pull/1800)
+* [[ui-toolkit PR #1800: UTF-8 Decoding Proof of Concept](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fui-toolkit%2Fpull%2F1800)](https://github.com/device-management-toolkit/ui-toolkit/pull/1800)
 
-* [sample-web-ui PR #3510: Sample Web UI Integration POC](https://github.com/device-management-toolkit/sample-web-ui/pull/3510)
+* [[sample-web-ui PR #3510: Sample Web UI Integration POC](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fsample-web-ui%2Fpull%2F3510)](https://github.com/device-management-toolkit/sample-web-ui/pull/3510)
 
-* [Console Issue #530: BIOS Screen Distortion](https://github.com/device-management-toolkit/console/issues/530)
+* [[Console Issue #530: BIOS Screen Distortion](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fconsole%2Fissues%2F530)](https://github.com/device-management-toolkit/console/issues/530)
 
 * [MeshCommander Terminal Implementation (`amtterminal.js`)](https://github.com/Ylianst/MeshCommander)
+
+* [[ADR AMT22 Support Reference](https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Fdevice-management-toolkit%2Fdeployment%2Fwiki%2FADR-AMT22-support)](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support)
