@@ -49,7 +49,8 @@ profile passwords (AMT_PASSWORD, MPS_PASSWORD, MEBX_PASSWORD) encrypted in its o
 **Decision:** Console owns the only database; RPS needs none, since all its tables are
 configuration. Device and profile passwords stay in Console's database, as today; RPS writes and
 reads device credentials through Console's API rather than directly to Vault. Vault API calls are
-costly, and passwords are read far more often than MPSCerts. See
+costly, and passwords are read far more often than MPSCerts. This applies when RPS_MODE selects the
+Console + RPS deployment. See
 [3](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deplyment-design#3-one-database-shared-vault).
 
 **Consequences:** RPS's database connection is dropped, and Console becomes the only writer of
@@ -87,8 +88,18 @@ putting the passwords themselves in Vault.
 **Context:** As in Cloud 2.x, auth is enforced at the gateway rather than by each service.
 
 **Decision:** Gateway-enforced auth (`AUTH_GATEWAY_ENFORCED=true`, `AUTH_DISABLED=false`) and `8181`
-internal-only, never published to the host. See
+internal-only, never published to the host. `AUTH_GATEWAY_ENFORCED` exists because RPS calls
+Console's API with no credentials; it drops only the `/api` auth check without breaking login or
+the relay-token check. See
 [5](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deplyment-design#5-trust-boundary).
 
-**Consequences:** The unauthenticated surface behind the gateway is wider than 2.x, since RPS also
-reads Console's configuration over that same path.
+Profile passwords are proposed as the one exception: `GET /api/v1/admin/profiles/{name}/secrets`
+would require a shared service token (`X-Service-Token`), checked independently of
+`AUTH_GATEWAY_ENFORCED`/`AUTH_DISABLED`. If the token is never configured, the route rejects every
+request rather than allowing them through unchecked.
+
+**Consequences:** Both services stay reachable through the gateway, as in 2.x. The internal,
+unauthenticated path from RPS to Console now also carries configuration reads, not just device
+operations. Profile-password reads would be the exception; device registration, merge and delete
+would stay on the network-only boundary (see design doc
+[5](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deplyment-design#5-trust-boundary)).

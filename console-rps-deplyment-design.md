@@ -370,6 +370,27 @@ MEBX_PASSWORD), as it does for standalone Console today. RPS writes and reads de
 through Console's device API rather than Vault, removing the Vault round trip this used to
 require; Vault API calls are costly, and passwords are read far more often than certificates.
 
+**Implemented.** Two channels, not one, because a profile's password and a device's actual
+provisioned password are different things: `generateRandomPassword`/`generateRandomMEBxPassword`
+mean the value RPS set on this specific device is resolved once per activation and never written
+back to the profile.
+
+- **Profile password read.** Console's normal profile read (`GET /api/v1/admin/profiles`) still
+  never returns `amtPassword`/`mebxPassword` - that stripping in `entityToDTO` is unchanged and
+  protects every other caller of that route, including the Sample Web UI. RPS's `ProfileManager`
+  instead calls a new, narrower route, `GET /api/v1/admin/profiles/{name}/secrets`, gated by a
+  shared service token (see [5](#5-trust-boundary)), returning only `profileName`, `amtPassword`
+  and `mebxPassword`. This covers the static-password case only; `getAmtPassword`/
+  `getMEBxPassword` still generate randomly when the profile asks for it, same as today.
+- **Device credential write.** The per-device password this activation resolved (static or
+  random) rides on the same `POST`/`PATCH /api/v1/devices` upsert RPS already sends -
+  `username`/`password`/`mebxpassword` from `activation.ts`, `mpspassword` from
+  `ciraConfiguration.ts`. No new route: Console's `dto.Device` and `devices` table already carry
+  these columns for standalone Console.
+
+Both changes are gated on `RPS_MODE=console` in RPS, so the MPS + RPS payload and Vault calls are
+unchanged.
+
 RPS and MPS already share one Vault; Console keeps using it, narrowed to the CIRA TLS identity
 (MPSCerts) and Console's APP_ENCRYPTION_KEY. For brownfield deployments, Console must read the
 existing `MPSCerts` in place rather than seeding it from Console's root certificate. The
@@ -387,6 +408,7 @@ in the ADR.
 | 4 | Console must normalize the Vault base path before joining secret keys | avoids double slashes on requests for MPSCerts and the app encryption key |
 | 5 | Console reads the existing `MPSCerts` in place; it does not seed or generate a new root. Console fails to start if `MPSCerts` is missing or unreadable | RPS's TLS activation path requires this secret, and reusing the existing MPS root is required for brownfield devices to reconnect |
 | 6 | Console reads and writes device and profile passwords in its own database, not Vault | avoids a Vault round trip on every credential read; RPS writes device credentials through Console's device API at activation |
+| 7 | Console exposes `GET /api/v1/admin/profiles/{name}/secrets`, service-token-gated, separate from the normal profile read | RPS needs the profile's static `amtPassword`/`mebxPassword`, which the normal route deliberately omits |
 
 ### 4 Device API compatibility
 
@@ -443,10 +465,18 @@ network, never published to the host.**
 
 Known gaps, bounded by that requirement:
 
-- **RPS→Console is unauthenticated.** Any caller on the internal network can register, merge or delete
-  a device, or drive AMT operations, indistinguishably from RPS. Closing this needs a service token or
-  mTLS between RPS and Console - an RPS change, deferred to a future release (proposed v3.1), out of
-  scope for v3.0.
+- **RPS→Console device operations stay unauthenticated.** Any caller on the internal network can
+  register, merge or delete a device, or drive AMT operations, indistinguishably from RPS. The
+  Sample Web UI calls the same `POST`/`PATCH /api/v1/devices` routes directly, so gating them
+  behind a token RPS holds but the UI doesn't would break normal device management; closing this
+  gap needs Kong to stamp an identifying header on UI-forwarded requests, or mTLS between RPS and
+  Console, deferred to a future release (proposed v3.1), out of scope for v3.0.
+- **Implemented ahead of schedule, narrowly: a shared service token.** `AUTH_SERVICE_TOKEN`
+  (Console) / `RPS_CONSOLE_SERVICE_TOKEN` (RPS), sent as `X-Service-Token`, gates only the new
+  profile-secrets route in [3](#3-one-database-shared-vault) - a route the UI never calls, so
+  there's no competing caller to disambiguate. Constant-time comparison, fails closed (401) when
+  the token is unconfigured, `Cache-Control: no-store` on the response. This does not close the
+  device-operations gap above.
 - **The configuration reads run on the same path.** Per
   [1](#1-console-owns-profiles-rps-orchestrates-provisioning) RPS reads profiles, wireless, 802.1x and
   domain configs over that same unauthenticated API.
