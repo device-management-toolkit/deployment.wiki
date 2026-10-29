@@ -14,4 +14,4 @@ Welcome to the open-amt-cloud-toolkit wiki!
 | ADR | Status |
 | --- | --- |
 | [[ADR-AMT22-support]] | Proposed |
-| [[console-rps-deplyment-ADR]] | Proposed |
+| [[console-rps-deployment-ADR]] | Proposed |

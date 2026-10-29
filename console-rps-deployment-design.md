@@ -1,7 +1,7 @@
 # Console + RPS Deployment Design
 
 Supporting design and implementation documentation for the
-[Console + RPS Cloud Deployment ADR](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deplyment-ADR)
+[Console + RPS Cloud Deployment ADR](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-ADR)
 ([deployment#614](https://github.com/device-management-toolkit/deployment/issues/614)).
 
 ## Contents
@@ -43,9 +43,9 @@ Supporting design and implementation documentation for the
 A cloud deployment of Console and RPS runs both services side by side, with Console in place of MPS. RPS stays the provisioning orchestrator, and Console supports the RPS activation flow by serving device lifecycle APIs and managing devices once provisioned.
 This design proposes that Console owns profiles and the only database, including device and profile
 passwords; RPS reads the configuration it needs at activation from Console's API, with its own REST
-APIs turned off; Console upserts devices and auth stays at the gateway. Vault holds only the CIRA TLS
-identity (MPSCerts) and Console's app encryption key, not passwords. RPS supports both deployments,
-MPS + RPS as it works today and Console + RPS.
+APIs turned off; Console upserts devices, and RPS authenticates to Console's API with a shared
+service token. Vault holds only the CIRA TLS identity (MPSCerts) and Console's app encryption key,
+not passwords. RPS supports both deployments, MPS + RPS as it works today and Console + RPS.
 
 ## Console + RPS observations
 
@@ -146,8 +146,8 @@ graph TB
    Kong -->|"/activate, /deactivate, /maintenance"| RPS
    Kong -->|/| WebUI
    Kong -->|":4433 TCP passthrough"| Console
-   RPS -->|"POST /api/v1/devices, upsert, including device credentials"| Console
-   RPS -->|"configuration reads"| Console
+   RPS -->|"POST /api/v1/devices, upsert, including device credentials - X-Service-Token"| Console
+   RPS -->|"configuration reads - X-Service-Token"| Console
    Console --> DB
    Console -->|"read MPSCerts and the app encryption key"| Vault
 
@@ -179,7 +179,7 @@ graph LR
    Kong -->|":8080 WS /activate, /deactivate, /maintenance"| RPS
    Kong -->|":80 HTTP"| WebUI[Sample Web UI]
    Kong ==>|":4433 TCP passthrough"| Console
-   RPS -->|"configuration reads, device credential writes :8181"| Console
+   RPS -->|"configuration reads, device credential writes :8181 - X-Service-Token"| Console
    Console --> CDB[(Console database<br/>devices, configuration, passwords)]
    Console -->|"read MPSCerts and the app encryption key"| Vault[Vault :8200]
 
@@ -213,7 +213,7 @@ flowchart TB
    end
    subgraph CP["Console + RPS cloud, greenfield and brownfield"]
       ConsoleC[Console] --> CDB[("Console database<br/>devices, configuration,<br/>passwords encrypted in columns")]
-      RPSC[RPS] -. "configuration API, device credential writes" .-> ConsoleC
+      RPSC[RPS] -. "configuration API, device credential writes - X-Service-Token" .-> ConsoleC
       ConsoleC --- CVault[("Vault<br/>MPSCerts, app encryption key")]
    end
    V2 -. "migrate records; passwords move from Vault into the database" .-> CP
@@ -240,8 +240,8 @@ graph LR
    Console["Console<br/>devices · AMT operations · CIRA/APF listener<br/>profiles and all configuration · login"]
    CDB[("Console database")]
    Vault[("Vault")]
-   RPS -->|"POST /api/v1/devices, upsert, including device credentials"| Console
-   RPS -->|"configuration over Console's API"| Console
+   RPS -->|"POST /api/v1/devices, upsert, including device credentials - X-Service-Token"| Console
+   RPS -->|"configuration over Console's API - X-Service-Token"| Console
    Console --> CDB
    Console -->|"read MPSCerts and the app encryption key"| Vault
    style RPS fill:#1976D2,color:#fff
@@ -273,16 +273,16 @@ sequenceDiagram
    Console->>DB: Store profile/configuration, including AMT_PASSWORD and MEBX_PASSWORD
    RPC->>Kong: WSS /activate
    Kong->>RPS: Activation request
-   RPS->>Console: Read profile/configuration over Console's API
+   RPS->>Console: Read profile/configuration over Console's API (X-Service-Token)
    RPS->>RPC: Send WSMAN request
    RPC->>AMT: Forward via LMS/MEI
    AMT-->>RPC: WSMAN response
    RPC-->>RPS: Relay response
    Note over RPS,AMT: CIRA configuration installs the MPS root into AMT's trusted store
-   RPS->>Console: Write device credentials (POST/PATCH /api/v1/devices)
+   RPS->>Console: Write device credentials (POST/PATCH /api/v1/devices, X-Service-Token)
    Console->>DB: Store device credentials
    loop Registration, CIRA registration (when enabled), and provisioning status
-      RPS->>Console: POST /api/v1/devices
+      RPS->>Console: POST /api/v1/devices (X-Service-Token)
       Console->>DB: Insert or merge by GUID
    end
    AMT->>Kong: Outbound CIRA TLS + APF connection
@@ -395,7 +395,7 @@ RPS and MPS already share one Vault; Console keeps using it, narrowed to the CIR
 (MPSCerts) and Console's APP_ENCRYPTION_KEY. For brownfield deployments, Console must read the
 existing `MPSCerts` in place rather than seeding it from Console's root certificate. The
 certificate approach is not finalized; see
-[decision 3](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deplyment-ADR#3-vault-holds-certificates-and-the-app-encryption-key)
+[decision 3](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-ADR#3-vault-holds-certificates-and-the-app-encryption-key)
 in the ADR.
 
 **Requirements:**
@@ -441,45 +441,39 @@ re-caches the old value.
 
 ### 5 Trust boundary
 
-The proposal keeps the Cloud 2.x pattern of gateway-enforced authentication, but the unauthenticated
-surface behind the gateway is wider than 2.x: RPS now also reads Console's configuration over that
-same path, not only device operations.
+The earlier proposal kept the Cloud 2.x pattern of gateway-enforced authentication: `/api` was
+mounted without Console's JWT middleware, so any caller on the internal network - not only RPS -
+could reach configuration reads and device operations indistinguishably from RPS. This proposal
+replaces that model: RPS authenticates to Console with a shared service token on every route it
+calls, so the network is no longer what stands in for RPS's identity.
 
-**Proposal:** a Console auth mode, `auth.gatewayEnforced` (`AUTH_GATEWAY_ENFORCED`), used with
-`AUTH_DISABLED=false`. It changes one thing: `/api` is mounted without Console's JWT middleware.
-Login still checks credentials and signs the JWT and session cookie Kong verifies, the relay token is
-still signed per device and checked by Console, and a JWT key is still required. Console refuses to
-start with both `disabled` and `gatewayEnforced` set. Tenant comes from the `x-tenant-id` header and is
-unaffected.
+**Proposal:** Console's `/api` middleware accepts either a Kong-verified JWT, from a logged-in
+session, or a shared service token, `AUTH_SERVICE_TOKEN` (Console) / `RPS_CONSOLE_SERVICE_TOKEN`
+(RPS), sent as `X-Service-Token`. RPS sends the token on every call: the configuration reads in
+[1](#1-console-owns-profiles-rps-orchestrates-provisioning), the profile-secrets route in
+[3](#3-one-database-shared-vault), and device registration, merge and delete in
+[4](#4-device-api-compatibility). The Sample Web UI keeps sending only its JWT and never holds the
+token, so its calls to the same device routes are unaffected. Constant-time comparison, fails closed
+(401) when the token is unconfigured, `Cache-Control: no-store` on token-gated responses. Login still
+checks credentials and signs the JWT and session cookie Kong verifies, the relay token is still
+signed per device and checked by Console, and a JWT key is still required. Tenant comes from the
+`x-tenant-id` header and is unaffected.
 
-| Behaviour | MPS | Console, gateway-enforced |
+| Behaviour | MPS | Console, service-token model |
 | --- | --- | --- |
 | Login checks credentials and signs the JWT | yes | yes |
-| JWT checked on `/api` by the service | no | no |
+| JWT checked on `/api` by the service | no | yes, or a valid service token |
 | JWT checked on `/api` by Kong | yes | yes |
 | Relay token signed and checked by the service | yes | yes |
-| RPS calls the service without credentials | yes | yes |
+| RPS calls the service without credentials | yes | no - RPS sends the service token |
 
 This is a deployment requirement, not only an assumption: **8181 is only on the internal Compose
-network, never published to the host.**
+network, never published to the host**, as defense in depth alongside the token check.
 
-Known gaps, bounded by that requirement:
-
-- **RPS→Console device operations stay unauthenticated.** Any caller on the internal network can
-  register, merge or delete a device, or drive AMT operations, indistinguishably from RPS. The
-  Sample Web UI calls the same `POST`/`PATCH /api/v1/devices` routes directly, so gating them
-  behind a token RPS holds but the UI doesn't would break normal device management; closing this
-  gap needs Kong to stamp an identifying header on UI-forwarded requests, or mTLS between RPS and
-  Console, deferred to a future release (proposed v3.1), out of scope for v3.0.
-- **Implemented ahead of schedule, narrowly: a shared service token.** `AUTH_SERVICE_TOKEN`
-  (Console) / `RPS_CONSOLE_SERVICE_TOKEN` (RPS), sent as `X-Service-Token`, gates only the new
-  profile-secrets route in [3](#3-one-database-shared-vault) - a route the UI never calls, so
-  there's no competing caller to disambiguate. Constant-time comparison, fails closed (401) when
-  the token is unconfigured, `Cache-Control: no-store` on the response. This does not close the
-  device-operations gap above.
-- **The configuration reads run on the same path.** Per
-  [1](#1-console-owns-profiles-rps-orchestrates-provisioning) RPS reads profiles, wireless, 802.1x and
-  domain configs over that same unauthenticated API.
+This closes the gap in the earlier proposal, where RPS→Console device operations stayed
+unauthenticated and closing it was deferred to a future release (proposed v3.1): the service token
+that gated only the profile-secrets route now gates device registration, merge and delete, and the
+configuration reads, as well.
 
 ### 6 Migration from MPS + RPS
 
