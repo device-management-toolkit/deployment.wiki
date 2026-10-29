@@ -15,7 +15,9 @@ As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-tool
 ### Additional Defect Uncovered During Implementation: Literal 'J' Byte Interception (Untracked)
 
 Separate from the issues tracked in #1855 and #1768, investigation of existing terminal data processing uncovered that the processor previously intercepted every uppercase `J` byte (`0x4A`) and treated it as a command to clear the terminal display, regardless of context. This caused two distinct defects:
+
 * Ordinary text containing an uppercase `J` could trigger an unintended terminal clear and drop characters.
+
 * It prematurely stripped the trailing `J` character from valid ANSI/ECMA-48 erase-in-display sequences (such as `<ESC>[2J`), preventing complete escape sequences from reaching `xterm.js`.
 
 This POC removes that custom byte-interception logic so that literal `J` characters pass through cleanly as text and complete escape sequences reach `xterm.js` intact.
@@ -24,13 +26,13 @@ This POC removes that custom byte-interception logic so that literal `J` charact
 
 The POC inspected the OEM payload in the successful Start Redirection Session Reply (`0x11`). Three inspected physical devices returned a zero-length OEM payload. Existing redirection code handles `0x21` as the serial-settings reply.
 
-| \# | System Model | Platform Classification | AMT Version | System BIOS Vendor & Version String | Mode Selected During Test | Inspected 0x11 OEM Payload |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1** | Dell OptiPlex 5060 | ISM | 12.0.6 | Dell 1.2.22 | VT-UTF8 | 0 bytes (Empty) |
-| **2** | Dell OptiPlex 7000 | Intel vPro | 16.1.38 | Dell 1.33.2 | PC-ANSI / CP437 | 0 bytes (Empty) |
-| **3** | Intel NUC94VQNX | Intel vPro | 12.0.95 | AMI Aptio QNCFLX70.0077.2024.0801.1649 | PC-ANSI / CP437 | 0 bytes (Empty) |
-| **4** | Intel NUC14RVH | Intel vPro | 18.1.18 | AMI Aptio RVMTLV57.0051.2025.1013.1556 | PC-ANSI / CP437 | *Not tested* |
-| **5** | Intel NUC7i5DNHE | Intel vPro | 11.8.65 | Intel DNKBLi5v.86A.0066.2019.0710.1158 | PC-ANSI / CP437 | *Not tested* |
+| \# | System Model | Platform Classification | AMT Version | System BIOS Vendor & Version String | Mode Selected During Test | Inspected 0x11 OEM Payload | 
+ | ----- | ----- | ----- | ----- | ----- | ----- | ----- | 
+| **1** | Dell OptiPlex 5060 | ISM | 12.0.6 | Dell 1.2.22 | VT-UTF8 | 0 bytes (Empty) | 
+| **2** | Dell OptiPlex 7000 | Intel vPro | 16.1.38 | Dell 1.33.2 | PC-ANSI / CP437 | 0 bytes (Empty) | 
+| **3** | Intel NUC94VQNX | Intel vPro | 12.0.95 | AMI Aptio QNCFLX70.0077.2024.0801.1649 | PC-ANSI / CP437 | 0 bytes (Empty) | 
+| **4** | Intel NUC14RVH | Intel vPro | 18.1.18 | AMI Aptio RVMTLV57.0051.2025.1013.1556 | PC-ANSI / CP437 | *Not tested* | 
+| **5** | Intel NUC7i5DNHE | Intel vPro | 11.8.65 | Intel DNKBLi5v.86A.0066.2019.0710.1158 | PC-ANSI / CP437 | *Not tested* | 
 
 Observing empty OEM payloads in the `0x11` reply across the inspected devices does not establish what encoding they use or prove that automatic detection is impossible across all firmware. However, because automatic OEM detection was not demonstrated on any tested device, automatic mode selection is deferred until a reliable, documented device configuration source is verified.
 
@@ -89,11 +91,16 @@ MeshCommander demonstrates the usefulness of operator-selectable terminal modes.
 * **Sequence Behavior:** Terminal control sequences (such as color attributes `<ESC>[3Xm` and cursor movement commands) pass through to `xterm.js` without modification.
 
 * **Character Mapping Boundary: Degree Symbol vs. Light Shade (`0xB0` vs. `0xF8`):**
+
   * *Observed Symptom:* In testing on certain pre-boot screens displaying temperature readings (e.g., Celsius), the degree symbol renders as a shaded dotted block (`░C`) instead of `°C`.
+
   * *Root Cause Analysis:* In standard Code Page 437:
+
     * `0xF8` is the degree symbol (`°`, `\u00B0`).
+
     * `0xB0` is the light-shade block character (`░`, `\u2591`).
-    In ISO-8859-1 (Latin-1) and Windows-1252, byte `0xB0` represents the degree symbol (`°`). When a device firmware emits byte `0xB0` expecting a degree sign under Latin-1/Windows-1252 conventions while communicating over a CP437 terminal channel, the CP437 lookup table faithfully maps `0xB0` to `░` (`\u2591`).
+      In ISO-8859-1 (Latin-1) and Windows-1252, byte `0xB0` represents the degree symbol (`°`). When a device firmware emits byte `0xB0` expecting a degree sign under Latin-1/Windows-1252 conventions while communicating over a CP437 terminal channel, the CP437 lookup table faithfully maps `0xB0` to `░` (`\u2591`).
+
   * *Architectural Decision:* **Do not remap `0xB0` to `°` in the CP437 table.** Byte `0xB0` is a foundational block character in CP437 used extensively for drop shadows, progress bars, and textured background fills in DOS/BIOS utilities. Globally remapping `0xB0` to `°` would correct isolated temperature labels at the expense of corrupting legitimate graphical shading. Discrepancies where firmware mixes character sets require target-side encoding consistency or targeted profile definitions rather than table corruption.
 
 #### Mode 2: VT-UTF8
@@ -102,9 +109,10 @@ MeshCommander demonstrates the usefulness of operator-selectable terminal modes.
 
 * **Stream Decoding Implementation:** Employs native streaming UTF-8 decoding via the Web API:
 
-```typescript
+```
 this.decoder = new TextDecoder('utf-8', { fatal: false });
 const text = this.decoder.decode(incomingChunk, { stream: true });
+
 ```
 
 * **Buffering & Error Handling:** Avoids a custom fragment buffer and bounds incomplete-sequence buffering to at most three bytes within the decoder's internal state machine. Malformed input follows standard nonfatal Web API replacement behavior. Reset discards pending input without emitting it into the next session or mode.
@@ -153,11 +161,12 @@ The initial implementation defaults to PC-ANSI / CP437 and offers explicit VT-UT
 
 ### Strongly Typed API Identifiers (`ui-toolkit`)
 
-```typescript
+```
 export enum SolTerminalType {
   VTUTF8 = 1,
   PCANSI = 2
 }
+
 ```
 
 *Note: These enum values represent internal toolkit API identifiers, not OEM capability wire values. Legacy VT52 and VT100+ profiles were removed from the POC implementation.*
@@ -204,6 +213,7 @@ export enum SolTerminalType {
                │      xterm.js Terminal Display      │
                │  (Control sequences & rendering)    │
                └─────────────────────────────────────┘
+
 ```
 
 ---
@@ -222,8 +232,6 @@ export enum SolTerminalType {
 
 6. **Mode Switching via Disconnect & Reconnect:** Changing modes disconnects the active SOL session and automatically reconnects with the new encoding active, discarding partial decoder state without clearing rendered terminal lines.
 
-7. **Live Hardware Readability (Pending):** Legible BIOS borders, menus, and text on physical vPro/ISM targets under PC-ANSI decoding remain a separate live-hardware acceptance criterion.
-
 ---
 
 ## POC Results & Validation Status
@@ -233,8 +241,6 @@ export enum SolTerminalType {
 * **Redirection Handshake:** An empty (zero-length) OEM payload was observed in the `0x11` Start Redirection Session Reply across the three inspected physical test devices (#1, #2, and #3). Handshake inspection was not performed on #4 and #5.
 
 * **Display Appearance & Encoding Mismatches:** Testing with PC-ANSI changed the displayed appearance, but borders and labels were still not clearly correct. Additionally, temperature symbols emitted as `0xB0` (Latin-1 degree symbol) render as light-shade blocks (`░C`) under standard CP437 decoding, illustrating that certain firmware utilities emit mixed character sets. Correct BIOS rendering therefore remains unvalidated.
-
-* **Unresolved Environmental Anomalies:** Rapid session disconnects and terminal screen sizing/clipping anomalies were observed and require separate tracking.
 
 ### Delivery Status
 
@@ -257,10 +263,6 @@ export enum SolTerminalType {
 * **Pre-Connect Configuration & Auto-Reconnect Workflow:** Update `sample-web-ui` so selection can be made prior to initial connection initiation, and automate the disconnect/reconnect sequence when switching modes during an active session.
 
 * **Console Deployment:** Deploy the updated enterprise build of `sample-web-ui` to `console` rather than implementing a separate UI.
-
-### Phase 3 (Future Work): Verified OEM Detection & Keyboard Mappings
-
-* **Scope:** Specification-verified OEM handshake payload extraction across firmware versions, target-specific function key mappings (e.g., F8), and investigation of screen-sizing anomalies.
 
 ---
 
