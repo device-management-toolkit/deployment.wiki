@@ -1,7 +1,3 @@
-*Note: the links and images in this document may point to external sources. Please review them before opening.*
-
-# ADR: SOL Character Decoding & Encoding Selection
-
 ## Status
 
 **Proposed**
