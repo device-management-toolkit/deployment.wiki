@@ -1,3 +1,7 @@
+*Note: the links and images in this document may point to external sources. Please review them before opening.*
+
+# ADR: SOL Character Decoding & Encoding Selection
+
 ## Status
 
 **Proposed**
@@ -12,23 +16,31 @@ As tracked in [ui-toolkit Issue #1855](https://github.com/device-management-tool
 
 2. **Character Set Mismatches in Pre-Boot Output:** Some legacy BIOS setup screens may emit single-byte Code Page 437 (DOS extended ASCII) characters to render borders, lines, and menus (e.g., `0xDA`, `0xC4`, `0xBF`). A BIOS vendor alone does not establish its character encoding. Treating CP437 data as UTF-8 can produce invalid sequences, replacement characters, or combine into incorrect Unicode characters, corrupting layout and text readability ([Console Issue #530](https://github.com/device-management-toolkit/console/issues/530)).
 
+### Additional Defect Uncovered During Implementation: Literal 'J' Byte Interception (Untracked)
+
+Separate from the problems originally tracked in #1855 and #1768, code analysis during this POC revealed an existing defect in `TerminalDataProcessor`:
+
+* **Unconditional Clear on 'J':** Before this POC, the terminal data processor treated every uppercase `J` byte (`0x4A`) as a request to clear the terminal, regardless of context. Ordinary incoming text containing the character `J` was corrupted, and the display could clear unexpectedly mid-stream.
+* **Control Sequence Disruption:** This handling also intercepted the `J` in ANSI erase-display sequences such as `<ESC>[2J`, preventing the complete sequence from reaching `xterm.js`.
+* **Resolution in this POC:** The custom interception logic is removed entirely so `xterm.js` receives complete escape sequences and renders ordinary literal ASCII text without interference.
+
 ### Spike Test Findings: Handshake Inspection & Hardware Test Matrix
 
 The POC inspected the OEM payload in the successful Start Redirection Session Reply (`0x11`). Three inspected physical devices returned a zero-length OEM payload. Existing redirection code handles `0x21` as the serial-settings reply.
 
-| \# | System Model | Platform Classification | AMT Version | System BIOS Vendor & Version String | Mode Selected During Test | Inspected 0x11 OEM Payload | 
- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | 
-| **1** | Dell OptiPlex 5060 | ISM | 12.0.6 | Dell 1.2.22 | VT-UTF8 | 0 bytes (Empty) | 
-| **2** | Dell OptiPlex 7000 | Intel vPro | 16.1.38 | Dell 1.33.2 | PC-ANSI / CP437 | 0 bytes (Empty) | 
-| **3** | Intel NUC94VQNX | Intel vPro | 12.0.95 | AMI Aptio QNCFLX70.0077.2024.0801.1649 | PC-ANSI / CP437 | 0 bytes (Empty) | 
-| **4** | Intel NUC14RVH | Intel vPro | 18.1.18 | AMI Aptio RVMTLV57.0051.2025.1013.1556 | PC-ANSI / CP437 | *Not tested* | 
-| **5** | Intel NUC7i5DNHE | Intel vPro | 11.8.65 | Intel DNKBLi5v.86A.0066.2019.0710.1158 | PC-ANSI / CP437 | *Not tested* | 
+| \# | System Model | Platform Classification | AMT Version | System BIOS Vendor & Version String | Mode Selected During Test | Inspected 0x11 OEM Payload |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **1** | Dell OptiPlex 5060 | ISM | 12.0.6 | Dell 1.2.22 | VT-UTF8 | 0 bytes (Empty) |
+| **2** | Dell OptiPlex 7000 | Intel vPro | 16.1.38 | Dell 1.33.2 | PC-ANSI / CP437 | 0 bytes (Empty) |
+| **3** | Intel NUC94VQNX | Intel vPro | 12.0.95 | AMI Aptio QNCFLX70.0077.2024.0801.1649 | PC-ANSI / CP437 | 0 bytes (Empty) |
+| **4** | Intel NUC14RVH | Intel vPro | 18.1.18 | AMI Aptio RVMTLV57.0051.2025.1013.1556 | PC-ANSI / CP437 | *Not tested* |
+| **5** | Intel NUC7i5DNHE | Intel vPro | 11.8.65 | Intel DNKBLi5v.86A.0066.2019.0710.1158 | PC-ANSI / CP437 | *Not tested* |
 
 Observing empty OEM payloads in the `0x11` reply across the inspected devices does not establish what encoding they use or prove that automatic detection is impossible across all firmware. However, because automatic OEM detection was not demonstrated on any tested device, automatic mode selection is deferred until a reliable, documented device configuration source is verified.
 
 ### Prior Art from MeshCommander
 
-MeshCommander demonstrates the usefulness of operator-selectable terminal modes. This implementation uses native streaming UTF-8 decoding to handle fragmented multibyte input. No comparative claim about MeshCommander’s fragmentation correctness is made.
+MeshCommander demonstrates the usefulness of operator-selectable terminal modes. This implementation uses native streaming UTF-8 decoding to handle fragmented multibyte input.
 
 ---
 
@@ -39,6 +51,10 @@ MeshCommander demonstrates the usefulness of operator-selectable terminal modes.
 * **Targeted Encoding Scope:** Focus exclusively on the two required modes: `PC-ANSI / CP437 byte decoding` and `VT-UTF8`. Full PC-ANSI terminal emulation and legacy VT52/VT100+ profiles are out of scope.
 
 * **Explicit Operator Selection with Session-Lifetime Persistence:** Default to `PC-ANSI / CP437 byte decoding` and provide explicit `VT-UTF8` selection. Reapply the selected mode across reconnects while the SOL page remains open for that device, without requiring database persistence.
+
+* **Automated Disconnect and Reconnect on Mode Switch:** Plan for the UI to disconnect SOL and automatically reconnect when an operator switches modes. Because an already-rendered terminal screen does not automatically re-render under the newly selected mode without receiving fresh screen output from the remote target, an automated reconnect cycle ensures the target emits a clean display stream under the new encoding.
+
+* **Removal of Erroneous Byte Interception:** Remove legacy, ad-hoc terminal clear handling for uppercase `J` bytes (`0x4A`), passing literal ASCII and ANSI erase sequences (`<ESC>[2J`) directly to `xterm.js` without filtering.
 
 * **Preserve Component Boundaries:** Keep byte-decoding logic inside `TerminalDataProcessor` in `ui-toolkit` so downstream consumers remain clean wrappers, while leaving terminal control-sequence interpretation and visual display to `xterm.js`.
 
@@ -58,20 +74,16 @@ MeshCommander demonstrates the usefulness of operator-selectable terminal modes.
 
 * **Character Mapping Implementation:** Bytes are processed single-byte without UTF-8 parsing:
 
-  * **ASCII Characters (`0x20`–`0x7E`):** Pass through unchanged.
+  * **ASCII Characters (`0x20`–`0x7E`):** Pass through unchanged. Literal `J` characters (`0x4A`) are treated as normal text without triggering terminal clears.
 
-  * **Terminal Control Bytes (`0x00`–`0x1F`, `0x7F`):** Pass through unchanged to `xterm.js`, preserving standard escape and cursor control sequences.
+  * **Terminal Control Bytes (`0x00`–`0x1F`, `0x7F`):** Pass through unchanged to `xterm.js`, preserving standard escape and cursor control sequences (including `<ESC>[2J`).
 
   * **Extended High-ASCII (`0x80`–`0xFF`):** Mapped directly to each byte's Unicode equivalent using a complete 128-entry lookup table before passing strings to `xterm.js`. This covers the full CP437 high-byte range (box-drawing glyphs, block shading, accented letters, Greek characters, and mathematical symbols):
 
     * `0xDA` $\rightarrow$ `┌` (`\u250C`), `0xBF` $\rightarrow$ `┐` (`\u2510`)
-
     * `0xC0` $\rightarrow$ `└` (`\u2514`), `0xD9` $\rightarrow$ `┘` (`\u2518`)
-
     * `0xC4` $\rightarrow$ `─` (`\u2500`), `0xB3` $\rightarrow$ `│` (`\u2502`)
-
     * `0xC5` $\rightarrow$ `┼` (`\u253C`), `0xCD` $\rightarrow$ `═` (`\u2550`)
-
     * `0xBA` $\rightarrow$ `║` (`\u2551`), `0xDB` $\rightarrow$ `█` (`\u2588`)
 
 * **Sequence Behavior:** Terminal control sequences (such as color attributes `<ESC>[3Xm` and cursor movement commands) pass through to `xterm.js` without modification.
@@ -82,10 +94,9 @@ MeshCommander demonstrates the usefulness of operator-selectable terminal modes.
 
 * **Stream Decoding Implementation:** Employs native streaming UTF-8 decoding via the Web API:
 
-```
+```typescript
 this.decoder = new TextDecoder('utf-8', { fatal: false });
 const text = this.decoder.decode(incomingChunk, { stream: true });
-
 ```
 
 * **Buffering & Error Handling:** Avoids a custom fragment buffer and bounds incomplete-sequence buffering to at most three bytes within the decoder's internal state machine. Malformed input follows standard nonfatal Web API replacement behavior. Reset discards pending input without emitting it into the next session or mode.
@@ -103,18 +114,14 @@ The initial implementation defaults to PC-ANSI / CP437 and offers explicit VT-UT
 * **Toolbar Placement:** Exposed as a selection dropdown in the SOL header/action bar in `sample-web-ui`, located adjacent to connection indicators.
 
 * **Available Modes:**
-
   * `PC-ANSI` — "Legacy BIOS Setup Menus (CP437) (Default)"
-
   * `VT-UTF8` — "Modern OS / UEFI Shell"
 
 * **Direct State Display:** The dropdown displays the active selection directly. Because there is no automatic selection to distinguish, no "Auto / Manual" badges or state indicators are present.
 
 * **Initial-Connect Limitation & Intended Release Behavior:**
-
   * *Current POC Limitation:* `sample-web-ui` currently auto-connects on page initialization. Selecting an alternate mode before the initial connection is not yet a guaranteed workflow; the user may need to disconnect, select `VT-UTF8`, and reconnect to guarantee the choice applies to the initial screen data.
-
-  * *Intended Release Behavior:* When the operator changes the mode, the client intentionally disconnects the active SOL session and automatically reconnects with the new encoding selection applied from the first byte of the new stream. 
+  * *Intended Release Behavior:* When the operator changes the mode, the client intentionally disconnects the active SOL session and automatically reconnects with the new encoding selection applied from the first byte of the new stream.
 
 * **Wrapper Integration Reality:** The current POC accesses the wrapper's public `dataProcessor` property directly. The Angular wrapper has not yet gained a formal `terminalType` `@Input()` or lifecycle integration, and React wrapper integration is pending follow-up.
 
@@ -134,12 +141,11 @@ The initial implementation defaults to PC-ANSI / CP437 and offers explicit VT-UT
 
 ### Strongly Typed API Identifiers (`ui-toolkit`)
 
-```
+```typescript
 export enum SolTerminalType {
   VTUTF8 = 1,
   PCANSI = 2
 }
-
 ```
 
 *Note: These enum values represent internal toolkit API identifiers, not OEM capability wire values. Legacy VT52 and VT100+ profiles were removed from the POC implementation.*
@@ -179,6 +185,7 @@ export enum SolTerminalType {
 │  │            └──────────┬─────────┘                │  │
 │  │                       ▼                          │  │
 │  │             Decoded Unicode Text                 │  │
+│  │      (Literal 'J' & control sequences intact)    │  │
 │  └───────────────────────┼──────────────────────────┘  │
 └──────────────────────────┼─────────────────────────────┘
                            ▼
@@ -186,7 +193,6 @@ export enum SolTerminalType {
                │      xterm.js Terminal Display      │
                │  (Control sequences & rendering)    │
                └─────────────────────────────────────┘
-
 ```
 
 ---
@@ -199,7 +205,7 @@ export enum SolTerminalType {
 
 3. **Complete High-Byte Mapping:** The CP437 table maps all 128 high bytes (`0x80`–`0xFF`) to their exact Unicode equivalents.
 
-4. **Control Byte Transparency:** ASCII characters (`0x20`–`0x7E`) and terminal control bytes (`0x00`–`0x1F`, `0x7F`) pass through unmodified in both modes.
+4. **Control Byte & Character Transparency:** ASCII characters (`0x20`–`0x7E`, including literal uppercase `J` bytes) and terminal control bytes (`0x00`–`0x1F`, `0x7F`, including `<ESC>[2J`) pass through unmodified in both modes without triggering spurious clears.
 
 5. **Reconnection Pre-Payload Application:** The active mode selection held in memory is reapplied to `TerminalDataProcessor` before incoming payload chunks are processed on reconnection. Applying an alternate selection prior to the initial auto-connected payload remains a follow-up item.
 
@@ -210,6 +216,12 @@ export enum SolTerminalType {
 ---
 
 ## POC Results & Validation Status
+
+### Automated Validation Snapshot
+
+* **ui-toolkit Core:** 38 focused unit tests passed (20 decoder tests + 18 redirector tests).
+* **sample-web-ui:** 44 SOL-page application tests passed.
+* **Builds & Lint:** Both UI build configurations succeeded (with the enterprise build emitting CommonJS optimization warnings).
 
 ### Hardware Observation
 
@@ -227,9 +239,9 @@ export enum SolTerminalType {
 
 ## Phased Implementation Plan
 
-### Phase 1: Core Decoder Strategies & Sample UI Dropdown — *Current Local POC State*
+### Phase 1: Core Decoder Strategies, 'J' Fix & Sample UI Dropdown — *Current Local POC State*
 
-* **ui-toolkit Core:** `SolTerminalType` enum (`VTUTF8 = 1`, `PCANSI = 2`), complete CP437 lookup map, streaming `TextDecoder` for UTF-8, public `setTerminalType()` and `reset()` APIs, and 38 unit tests.
+* **ui-toolkit Core:** `SolTerminalType` enum (`VTUTF8 = 1`, `PCANSI = 2`), complete CP437 lookup map, streaming `TextDecoder` for UTF-8, removal of literal `J` clear interception, public `setTerminalType()` and `reset()` APIs, and 38 unit tests.
 
 * **sample-web-ui:** Two-mode dropdown selector, direct property access to `dataProcessor`, and page-lifetime reconnect retention across 44 tests.
 
@@ -250,13 +262,8 @@ export enum SolTerminalType {
 ## References
 
 * [ui-toolkit Issue #1855: Spike: Investigate SOL Character Decoding](https://github.com/device-management-toolkit/ui-toolkit/issues/1855)
-
 * [ui-toolkit Issue #1768: Root Terminal Character Display Issue](https://github.com/device-management-toolkit/ui-toolkit/issues/1768)
-
 * [ui-toolkit PR #1800: UTF-8 Decoding Proof of Concept](https://github.com/device-management-toolkit/ui-toolkit/pull/1800)
-
 * [sample-web-ui PR #3510: Sample Web UI Integration POC](https://github.com/device-management-toolkit/sample-web-ui/pull/3510)
-
 * [Console Issue #530: BIOS Screen Distortion](https://github.com/device-management-toolkit/console/issues/530)
-
 * [MeshCommander Terminal Implementation (`amtterminal.js`)](https://github.com/Ylianst/MeshCommander)
