@@ -89,7 +89,8 @@ manageable:
 
 1. **ECC-384** device TLS leaf (2, 3),
 2. **SHA-384** on that leaf's signature (6, 9),
-3. **SHA-384 provisioning chain** validated certificate by certificate (4, 7, 8),
+3. **SHA-384 provisioning chain** validated certificate by certificate (4, 7, 8); RPS checks the leaf today and the full
+   chain is a planned follow-up,
 4. **SHA-384 nonce signature labelled `SigningAlgorithm=3`** (4, 5),
 5. **RSA-3072 or RSA-4096 MPS server certificate** on the CIRA connection (2, handshake clause), and
 6. A **trust anchor for the Intel DICE hierarchy**, so the firmware's own certificate chain can be verified (§1.2 - not
@@ -165,6 +166,9 @@ a SHA-256 one is rejected before the ACM request is sent, instead of failing lat
 firmware also accepts a SHA-256 certificate, so nothing is refused there. The digest used to sign the nonce is a separate
 matter, covered in D1.
 
+**Limit: only the leaf is checked.** The check reads the digest of the provisioning certificate itself. Checking every
+certificate in the chain, by digest and key size, as requirement 7 describes, is a planned follow-up.
+
 **Limit: CCM to ACM on a TLS-enforced device.** On this path the device is already activated in CCM and has a TLS
 credential before the certificate is checked, so a refusal leaves it in CCM. Judging the certificate and the capability
 together at profile selection, before any activation message, would avoid this. That is not implemented.
@@ -180,7 +184,14 @@ DER-encoded `SubjectPublicKeyInfo`, which *is* the X.509 public-key field - and 
 a `cert.tbsCertificate` the caller supplies instead of building its own.
 
 **Decision.** Splice the firmware's DER key into the certificate body as opaque bytes and let node-forge sign around it.
-Never parse or re-encode it. RSA device keys keep the existing direct path.
+RPS does not interpret the key: the bytes in the certificate are identical to those the firmware returned. RSA device
+keys keep the existing direct path.
+
+**Safeguards.** Because the key is placed by position in node-forge's output, which is not a documented interface, two
+checks guard it. The key must have the shape of a `SubjectPublicKeyInfo`, otherwise it is rejected and nothing is signed.
+And before the key is placed, RPS confirms the position still holds the stand-in key it put there, so a change in
+node-forge fails with a clear error instead of producing a bad certificate. The certificate's key identifier is derived
+from the device key, not from the stand-in.
 
 ### D4 - Pin the Intel DICE **SubCA** as the AMT 22 trust anchor
 
