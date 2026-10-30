@@ -222,45 +222,58 @@ today.
 
 ### D5 - MPS reissues the **leaf only**, never the root
 
-AMT 22 needs a stronger MPS server certificate than earlier generations, so a deployment already in the field has to
-change what it serves without breaking the devices that trust it.
+AMT 22 needs a larger MPS server certificate than earlier generations, so a deployment already in the field has to change
+what MPS serves without breaking the devices that trust it.
 
-**The root cannot move.** It is a distributed anchor, not a local asset: RPS installs a copy into every provisioned
-device's trusted-root store and records a second copy in that device's CIRA configuration, and neither copy is ever
-reconciled with what MPS serves. Regenerating it invalidates both across the whole estate at the next restart, and each
-affected device needs re-provisioning. The leaf is held by nobody but MPS, so it can be replaced freely.
+**The root cannot move.** The MPS root exists in two places outside MPS, and both are copies of the root, not of the
+leaf:
 
-**Decision.** Split the certificate lifecycle along that line.
+- **On every provisioned device**, in its trusted-root store. RPS installs it with `AddTrustedRootCertificate`
+  ([`ciraConfiguration.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/stateMachines/ciraConfiguration.ts#L194)
+  for CIRA, [`tls.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/stateMachines/tls.ts#L155) for TLS).
+- **In the RPS database**, in the stored CIRA configuration (the `mps_root_certificate` column of the `ciraconfigs`
+  table, see [`ciraConfigs.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/data/postgres/tables/ciraConfigs.ts#L65)).
+  This is a snapshot taken when the CIRA configuration was created, shared by every device on that profile, and RPS
+  installs it on devices it provisions later.
+
+Neither copy is updated when MPS changes. Regenerating the root therefore leaves every provisioned device trusting the
+old one, and each device needs re-provisioning. The leaf is never stored on a device: MPS presents it on each connection
+and the device checks it against the root it already trusts, so the leaf can be replaced freely.
+
+**Decision.**
 
 | Area | Decision |
 | --- | --- |
-| MPS root | **Immutable for the deployment's lifetime.** Created once at the strongest parameters any supported generation accepts (3072 / SHA-384), so it never needs to change |
-| MPS leaf | **Replaceable.** On startup MPS reissues the leaf alone, under the existing root, if the certificate it holds is weaker than configured. The root key and certificate pass through untouched |
-| Leaf strength | A **per-deployment** setting, defaulting to the weaker value. Raising it is an explicit operator choice, because the stronger leaf is the one older generations reject |
-| Direction of change | **Upwards only.** A lowered setting is ignored, so a configuration edit can never downgrade a working deployment |
-| On failure | **Degrade, never regenerate.** If the root is missing or unreadable, MPS warns and leaves the certificates alone - regeneration is destructive and must never be reachable by falling through an error path |
+| MPS root | **Never changes.** Created once, at 3072 with SHA-384. |
+| MPS leaf | **Replaceable.** On startup MPS issues a new leaf under the existing root whenever its size differs from `mps_cert_key_size`. The root and its key are untouched. |
+| Leaf size | A **per-deployment** setting: 2048, 3072 or 4096. The default is 2048. |
+| On failure | **Degrade, never regenerate.** If the stored root is missing or unreadable, MPS warns and leaves the certificates alone. |
 
-Leaf-only reissue is not the polite option. It is the only one that keeps the three copies of the root consistent, and
-it makes the blast radius one process restart instead of the whole fleet.
+**What testing showed.** CIRA was tested with a SHA-384 provisioning certificate and a 3072-bit root. These are the leaf
+sizes each generation accepted:
 
-**Both deployment ages follow the same rule.** The difference is only whether a root already exists in the vault.
-
-| Deployment | What happens at startup |
+| AMT version | Leaf sizes that work |
 | --- | --- |
-| **Existing** | The stored root is reused untouched. If the stored leaf is weaker than `mps_cert_key_size`, MPS reissues the leaf under that root; devices keep trusting the chain and nothing is re-provisioned. This is the AMT 22 upgrade path - a deployment that first started on the 2048-bit default cannot complete CIRA with AMT 22 until its leaf is reissued at 3072 |
-| **Fresh** | No vault secret exists, so root and leaf are minted together. The root is 3072 regardless of configuration; the leaf follows `mps_cert_key_size`, which still defaults to 2048. Set it to 3072 **before first start** when the fleet includes AMT 22 - the correct leaf is then minted directly and the reissue path never runs |
+| 22 | 3072, 4096 (2048 is refused) |
+| 16, 18, 20, 21 | 2048, 3072, 4096 |
+| 12 | 2048, 4096 (3072 fails the TLS handshake) |
 
-**A fresh deployment that must serve both sizes.** `mps_cert_key_size` is a single value and one endpoint presents one
-certificate, so a fleet containing both AMT 11/12 and AMT 22 is not a matter of picking the right number - it needs the
-two-endpoint arrangement in D6. Greenfield makes that easier rather than harder: the root is minted at 3072 on first
-start whatever the setting says, and both the 2048-bit and the 3072-bit leaf are issued under that one root, so every
-device installs the same anchor whichever port it connects to. Decide the endpoint layout before first start - adding
-the second endpoint later is only a configuration change, but re-pointing devices already provisioned against the first
-one is not.
+A **4096-bit leaf works from AMT 12 to AMT 22**. A fleet with no older generation than AMT 12 can use one endpoint with a
+4096-bit leaf. AMT 12 is the exception to a simple "bigger is fine" rule, because it accepts 2048 and 4096 but not 3072.
 
-**Caveat for testing.** The upwards-only rule is silent - a lowered setting is ignored with nothing logged. Testing an
-older generation against a weaker leaf will show a firmware failure that is really a test-setup error, so confirm the
-leaf actually being served on the wire rather than from configuration.
+**What happens at startup.** Both cases follow the same rule, and the only difference is whether a root already exists.
+
+| Deployment | At startup |
+| --- | --- |
+| **Existing** | The stored root is reused. If the stored leaf differs from `mps_cert_key_size`, MPS reissues the leaf under that root. Devices keep trusting the chain and nothing is re-provisioned. This is the upgrade path for AMT 22: a deployment that first started on the 2048-bit default is moved to a larger leaf by changing the setting. |
+| **Fresh** | No secret exists, so root and leaf are created together. The root is 3072 whatever the setting; the leaf follows `mps_cert_key_size`. Set it before first start. |
+
+A fleet that includes AMT 22 together with a generation that needs a 2048-bit leaf cannot be served by one endpoint. That
+case is covered in D6.
+
+**Checking what is served.** MPS logs the size of its server certificate and root at startup, and logs the size and cipher
+for each CIRA connection and each failed handshake. Confirm the leaf on the wire or in these logs instead of trusting the
+configuration, because a firmware failure from a leaf of the wrong size looks like a device problem.
 
 ### D6 - Onboarding AMT 22 is a two-sided change, and a mixed fleet needs two MPS endpoints
 
