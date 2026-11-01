@@ -89,8 +89,7 @@ manageable:
 
 1. **ECC-384** device TLS leaf (2, 3),
 2. **SHA-384** on that leaf's signature (6, 9),
-3. **SHA-384 provisioning chain** validated certificate by certificate (4, 7, 8); RPS checks the leaf today and the full
-   chain is a planned follow-up,
+3. **SHA-384 provisioning chain** validated certificate by certificate (4, 7, 8),
 4. **SHA-384 nonce signature labelled `SigningAlgorithm=3`** (4, 5),
 5. **RSA-3072 or RSA-4096 MPS server certificate** on the CIRA connection (2, handshake clause), and
 6. A **trust anchor for the Intel DICE hierarchy**, so the firmware's own certificate chain can be verified (§1.2 - not
@@ -158,20 +157,29 @@ That case needs rpc-go to ship before, or with, RPS.
 
 ### D2 - Refuse an incompatible provisioning certificate before the ACM request is sent
 
-**Decision.** RPS checks the provisioning certificate against the device's reported capability (D1) and refuses an
-incompatible pair, naming the digest in the error. Hardened firmware only accepts a SHA-384 provisioning certificate, so
-a SHA-256 one is rejected before the ACM request is sent, instead of failing later with a generic firmware error.
+**Decision.** RPS judges the provisioning certificate against the device's reported capability (D1) before anything is
+sent to the device, and refuses an incompatible one with an error that names the certificate and the problem. A mismatch
+that is left to the firmware shows up as an unexplained rejection, and on a TLS-enforced activation it appears only after
+the device is already in CCM.
+
+The check has three properties:
+
+- **It covers the whole chain.** Every certificate in the provisioning chain is checked, by signing digest and by key
+  size, not only the leaf. Hardened firmware needs SHA-384 and RSA-3072 or larger throughout, because the firmware
+  validates each certificate as it is uploaded (requirement 7).
+- **It does not depend on the root being trusted.** The compatibility check runs before the certificate's root is matched
+  against the device's trusted-root hashes. Hardened firmware lists those hashes as SHA-384 only, so a root known only by
+  an older hash can never match, and without this ordering such a certificate would fail with a generic "no matching
+  certificate hash" instead of naming the digest.
+- **It runs before the device enters CCM.** The domain certificate is looked up for the device's FQDN suffix and judged
+  before the first activation message, including on a TLS-enforced activation. An incompatible pair therefore never starts
+  provisioning, and the device is never left in CCM with a credential bound.
+
+A refusal is reported in the provisioning status as an activation failure with the reason.
 
 **One direction only.** A SHA-384 certificate is never rejected, because every generation tested accepts one (A2). Older
 firmware also accepts a SHA-256 certificate, so nothing is refused there. The digest used to sign the nonce is a separate
 matter, covered in D1.
-
-**Limit: only the leaf is checked.** The check reads the digest of the provisioning certificate itself. Checking every
-certificate in the chain, by digest and key size, as requirement 7 describes, is a planned follow-up.
-
-**Limit: CCM to ACM on a TLS-enforced device.** On this path the device is already activated in CCM and has a TLS
-credential before the certificate is checked, so a refusal leaves it in CCM. Judging the certificate and the capability
-together at profile selection, before any activation message, would avoid this. That is not implemented.
 
 ### D3 - Copy the elliptic-curve device key into the leaf without parsing it
 
