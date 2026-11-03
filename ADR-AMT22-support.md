@@ -246,7 +246,7 @@ conventional purpose check would reject a chain that is otherwise entirely valid
 DICE hierarchy publishes a revocation list covering the on-device levels, but RPS makes no outbound fetch on this path
 today.
 
-### D5 - MPS reissues the **leaf only**, never the root
+### D5 - MPS can reissue the **leaf only**, never the root, and only when enabled
 
 AMT 22 needs a larger MPS server certificate than earlier generations, so a deployment already in the field has to change
 what MPS serves without breaking the devices that trust it.
@@ -271,9 +271,15 @@ and the device checks it against the root it already trusts, so the leaf can be 
 | Area | Decision |
 | --- | --- |
 | MPS root | **Never changes.** Created once, at 3072 with SHA-384. |
-| MPS leaf | **Replaceable.** On startup MPS issues a new leaf under the existing root whenever its size differs from `mps_cert_key_size`. The root and its key are untouched. |
+| MPS leaf | **Replaceable, but never automatically by default.** MPS reissues the leaf under the existing root on startup only when `mps_cert_reissue_enabled` is `true` and the stored leaf size differs from `mps_cert_key_size`. The root and its key are untouched. |
+| Reissue switch | A **boolean, `mps_cert_reissue_enabled`, default `false`.** With `false`, changing `mps_cert_key_size` does not change the leaf MPS serves. |
 | Leaf size | A **per-deployment** setting: 2048, 3072 or 4096. The default is 2048. |
 | On failure | **Degrade, never regenerate.** If the stored root is missing or unreadable, MPS warns and leaves the certificates alone. |
+
+**Why reissue is opt-in.** Some deployments supply their own certificates and rotate the leaf on their own schedule and
+through their own process. MPS replacing that leaf at startup, because a size setting changed, would overwrite a
+certificate the operator manages and could break their rotation. The default therefore leaves the stored leaf alone, and
+an operator who wants MPS to manage the leaf size turns the switch on.
 
 **What testing showed.** CIRA was tested with a SHA-384 provisioning certificate and a 3072-bit root. These are the leaf
 sizes each generation accepted:
@@ -291,8 +297,12 @@ A **4096-bit leaf works from AMT 12 to AMT 22**. A fleet with no older generatio
 
 | Deployment | At startup |
 | --- | --- |
-| **Existing** | The stored root is reused. If the stored leaf differs from `mps_cert_key_size`, MPS reissues the leaf under that root. Devices keep trusting the chain and nothing is re-provisioned. This is the upgrade path for AMT 22: a deployment that first started on the 2048-bit default is moved to a larger leaf by changing the setting. |
-| **Fresh** | No secret exists, so root and leaf are created together. The root is 3072 whatever the setting; the leaf follows `mps_cert_key_size`. Set it before first start. |
+| **Existing, `mps_cert_reissue_enabled` is `false` (default)** | The stored root and leaf are served unchanged, whatever `mps_cert_key_size` says. If the stored leaf size differs from the setting, MPS logs a warning that names both sizes and says the leaf was not changed, so the difference is visible rather than silent. |
+| **Existing, `mps_cert_reissue_enabled` is `true`** | The stored root is reused. If the stored leaf differs from `mps_cert_key_size`, MPS reissues the leaf under that root, in either direction. Devices keep trusting the chain and nothing is re-provisioned. This is the upgrade path for AMT 22: a deployment that first started on the 2048-bit default is moved to a larger leaf by raising the size and enabling the switch. It is also the way back to a 2048-bit leaf for older generations when AMT 22 is not served. |
+| **Fresh** | No secret exists, so root and leaf are created together. The root is 3072 whatever the setting; the leaf follows `mps_cert_key_size`. The switch has no effect, because nothing is being replaced. Set the size before first start. |
+
+Operators who rotate the leaf themselves do not need the switch: they replace the stored leaf with one of the size they
+want, and MPS serves it.
 
 A fleet that includes AMT 22 together with a generation that needs a 2048-bit leaf cannot be served by one endpoint. That
 case is covered in D6.
@@ -304,8 +314,9 @@ configuration, because a firmware failure from a leaf of the wrong size looks li
 ### D6 - Onboarding AMT 22 is a two-sided change, and a mixed fleet needs two MPS endpoints
 
 **Both sides must move together.** Adding AMT 22 to an existing deployment requires a SHA-384 domain profile on the RPS
-side **and** an MPS server certificate of 3072 or 4096 bits (`mps_cert_key_size`, applied at MPS startup) on the other.
-Neither is inferred from the device. An estate that does only the first activates its AMT 22 devices and leaves them
+side **and** an MPS server certificate of 3072 or 4096 bits on the other (`mps_cert_key_size`, applied at MPS startup).
+On an existing deployment the size takes effect only with `mps_cert_reissue_enabled` set to `true`, or after the
+operator replaces the leaf. Neither is inferred from the device. An estate that does only the first activates its AMT 22 devices and leaves them
 without CIRA - provisioned, and unmanageable.
 
 **A single MPS certificate cannot serve a fleet that includes both AMT 11 and AMT 22.** The two ends of the supported
