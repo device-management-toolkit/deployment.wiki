@@ -508,3 +508,7 @@ In RPS, the provisioning certificate is selected using the device's DNS suffix, 
 
 - **Regular ACM path (non-TLS):** The certificate is selected and checked before activation. This is the existing path; no changes are needed, and it should remain unaffected.
 - **TLS-enforced path:** RPS first activates the device to CCM, sets up TLS, and switches ports, then gets the provisioning certificate for the ACM upgrade. Where feasible, the new provisioning-certificate crypto-compatibility check should happen before the initial move to CCM, so an incompatible certificate is caught earlier.
+
+## D3 - Node-forge dependency: ECC not supported limitation
+
+Node's built-in `crypto` supports ECC. Please check whether it can handle the AMT key for this change; if so, this decision may not be needed. Prefer Node crypto in the new implementation where possible, with the longer-term goal of removing the node-forge dependency.
