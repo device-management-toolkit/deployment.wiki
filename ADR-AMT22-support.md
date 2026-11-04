@@ -518,3 +518,21 @@ Node's built-in `crypto` supports ECC. Please check whether it can handle the AM
 AMT is the TLS server and RPS is the TLS client. To establish end-to-end TLS, RPS must verify AMT's certificate chain, using the ODCA trust anchor for earlier AMT generations and DICE for AMT 22. I don't yet understand how the AMT 22 DICE chain is structured: how many certificates AMT presents and where the DICE certificate sits in the chain. The current description still feels vague. If you already know of relevant AMT SDK documentation or internal notes, I'd be glad to review them. I'll look for them as well and provide feedback after reviewing.
 
 The SubCA rotation, configuration, and fingerprint details seem outside this decision; move them to implementation documentation or remove them if they are not needed.
+
+
+## D5 - Reissue the MPS leaf without changing the root
+
+AMT 22 requires RSA-3072 or larger keys throughout the MPS server certificate chain. For our chain, that means both the root and leaf. An existing deployment should be able to update the leaf MPS serves to meet this requirement without recreating the root.
+
+The table captures everything we need. Just two questions/changes:
+
+- What does “Degrade, never regenerate” mean in practice? For an existing deployment, if required stored certificate material is missing or unreadable, MPS should fail startup with a clear error rather than continue without it or regenerate it. Fresh installations can still generate their certificates.
+- With the major release adding NVL support, change the default MPS leaf key size in the table from RSA-2048 to RSA-3072.
+
+The larger follow-up is to rotate the leaf certificate without restarting MPS. Once that is supported, I don't expect customers to use this startup-time reissue path.
+
+Also, we need to document these as part of our breaking changes doc from v2 to v3 of MPS: 
+- After a leaf rotation, add that hey need to create a new CIRA profile and link it to a new profile or exisiting profile. 
+- The purpose of mps_cert_reissue_enabled and the implications
+
+I like that you added why reissue is opt-in: customers own their deployments, and should not be forced to change or replace customer-managed certificates.
