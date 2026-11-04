@@ -485,7 +485,6 @@ I’ve suggested simpler titles below, but I’ll leave the final wording to you
 
 I also suggest reordering the decisions. The MPS root and leaf certificate change, currently D6, is the biggest MPS change and should be introduced first as D1. The current D1 would then become D2, with the remaining decisions renumbered in the same order.
 
-
 ## D1 - rpc-go sends AMT's `WeakAlgorithmsRemoved` bit to RPS, which selects the crypto settings
 
 The decision text should explain the flow directly: rpc-go reads AMT's `WeakAlgorithmsRemoved` bit through HECI and sends it to RPS as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto settings.
@@ -499,9 +498,7 @@ I suggest replacing the existing tuple table with this simpler comparison:
 | Activation nonce signature | &bull; Hash: SHA-384.<br>&bull; `SigningAlgorithm=3`. | &bull; Hash: SHA-256.<br>&bull; `SigningAlgorithm=2`, including with a SHA-384 provisioning certificate. |
 | 802.1X key pair and signature policy | &bull; Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`).<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`).<br>&bull; Hash: SHA-256. |
 
-For 802.1X, the hash is the certificate signature hash selected by the crypto policy; it is not a parameter of the generated key pair and is not a hash of the public key. For the AMT TLS certificate and provisioning chain, the hash likewise refers to the certificate signature hash. RPS signs the AMT TLS certificate using the MPS root; the MPS root and leaf certificate decision is covered in the first decision. The provisioning certificate check is covered in the provisioning-certificate decision.
-
-RPS also generates the AMT key pair for 802.1X and sends the resulting public key to EA. The wired and Wi-Fi 802.1X paths currently hard-code RSA-2048, so they should use the key settings selected from `weakAlgorithmsRemoved` and forward that generated key to EA. EA itself is not changing. Focused tests that verify the selected key settings are used and the resulting key is sent to EA should be sufficient; a full 802.1X flow test is not needed.
+RPS uses its public/private key-pair generation class for the AMT TLS certificate used in E2E-TLS and for wired and Wi-Fi 802.1X. Each use should apply the `weakAlgorithmsRemoved` setting sent by rpc-go. EA itself is unchanged. Focused tests should verify the selected key settings are used and that the generated 802.1X public key is sent to EA; a full 802.1X flow test is not needed.
 
 Please avoid calling the settings "hardened" and "legacy," since those labels may become misleading as crypto requirements change.
 
