@@ -494,10 +494,10 @@ I suggest replacing the existing tuple table with this simpler comparison:
 
 | Item | `weakAlgorithmsRemoved: true` | `weakAlgorithmsRemoved: false` |
 | --- | --- | --- |
-| AMT TLS certificate | Public key: ECC (`KeyAlgorithm=1`), 384-bit (`KeyLength=384`). Certificate signature hash: SHA-384. | Public key: RSA (`KeyAlgorithm=0`), 2048-bit (`KeyLength=2048`). Certificate signature hash: SHA-256. |
-| Provisioning certificate chain | Each certificate: RSA key, 3072 bits or larger; certificate signature hash: SHA-384. | RSA key, 2048 bits or larger; certificate signature hash: SHA-256 or SHA-384. |
-| Activation nonce signature | SHA-384; `SigningAlgorithm=3`. | SHA-256; `SigningAlgorithm=2`, including when the provisioning certificate uses SHA-384. |
-| 802.1X key pair and signature policy | Public key: ECC (`KeyAlgorithm=1`), 384-bit (`KeyLength=384`); certificate signature hash: SHA-384. | Public key: RSA (`KeyAlgorithm=0`), 2048-bit (`KeyLength=2048`); certificate signature hash: SHA-256. |
+| AMT TLS certificate | &bull; Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`).<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`).<br>&bull; Hash: SHA-256. |
+| Provisioning certificate chain | &bull; Key: RSA-3072+.<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048+.<br>&bull; Hash: SHA-256 or SHA-384. |
+| Activation nonce signature | &bull; Hash: SHA-384.<br>&bull; `SigningAlgorithm=3`. | &bull; Hash: SHA-256.<br>&bull; `SigningAlgorithm=2`, including with a SHA-384 provisioning certificate. |
+| 802.1X key pair and signature policy | &bull; Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`).<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`).<br>&bull; Hash: SHA-256. |
 
 For 802.1X, the hash is the certificate signature hash selected by the crypto policy; it is not a parameter of the generated key pair and is not a hash of the public key. For the AMT TLS certificate and provisioning chain, the hash likewise refers to the certificate signature hash. RPS signs the AMT TLS certificate using the MPS root; the MPS root and leaf certificate decision is covered in the first decision. The provisioning certificate check is covered in the provisioning-certificate decision.
 
