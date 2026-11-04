@@ -512,3 +512,9 @@ In RPS, the provisioning certificate is selected using the device's DNS suffix, 
 ## D3 - Node-forge dependency: ECC not supported limitation
 
 Node's built-in `crypto` supports ECC. Please check whether it can handle the AMT key for this change; if so, this decision may not be needed. Prefer Node crypto in the new implementation where possible, with the longer-term goal of removing the node-forge dependency.
+
+## D4 - Add DICE trust for AMT 22 while retaining ODCA trust for earlier AMT version
+
+AMT is the TLS server and RPS is the TLS client. To establish end-to-end TLS, RPS must verify AMT's certificate chain, using the ODCA trust anchor for earlier AMT generations and DICE for AMT 22. I don't yet understand how the AMT 22 DICE chain is structured: how many certificates AMT presents and where the DICE certificate sits in the chain. The current description still feels vague. If you already know of relevant AMT SDK documentation or internal notes, I'd be glad to review them. I'll look for them as well and provide feedback after reviewing.
+
+The SubCA rotation, configuration, and fingerprint details seem outside this decision; move them to implementation documentation or remove them if they are not needed.
