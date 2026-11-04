@@ -498,4 +498,7 @@ Please avoid calling the settings "hardened" and "legacy," since those labels ma
 
 ## D2 - In RPS, check the provisioning certificate before moving the device to CCM
 
-In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. In the regular ACM path, this happens before activation. In the TLS-enforced path, RPS first activates the device to CCM, sets up TLS, and switches ports; it then gets the provisioning certificate for the ACM upgrade. The new crypto-compatibility check should happen before the initial move to CCM in the TLS-enforced path, where feasible, so an incompatible certificate is caught earlier.
+In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. There are two paths, and only the TLS-enforced path needs to change:
+
+- **Regular ACM path (non-TLS):** The certificate is selected and checked before activation. This is the existing path; no changes are needed, and it should remain unaffected.
+- **TLS-enforced path:** RPS first activates the device to CCM, sets up TLS, and switches ports, then gets the provisioning certificate for the ACM upgrade. Where feasible, the new provisioning-certificate crypto-compatibility check should happen before the initial move to CCM, so an incompatible certificate is caught earlier.
