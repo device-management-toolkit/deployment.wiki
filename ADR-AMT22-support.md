@@ -536,3 +536,10 @@ Also, we need to document these as part of our breaking changes doc from v2 to v
 - The purpose of mps_cert_reissue_enabled and the implications
 
 I like that you added why reissue is opt-in: customers own their deployments, and should not be forced to change or replace customer-managed certificates.
+
+## D6 - One CIRA port for AMT 12-22 vs. two ports to retain AMT 11
+
+- **Retain AMT 11:** Configure two CIRA ports on MPS, with a separate profile for each port.
+- **Deprecate AMT 11 (preferred):** Support AMT 12 through AMT 22 on one CIRA port. Make this the decision and state clearly that AMT 11 is no longer supported.
+
+D6 is WIP, will add a few things that are not yet captured.
