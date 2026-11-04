@@ -481,17 +481,21 @@ Also, if the firmware upgrades of older platforms modifies this capability it co
 
 ## Ganesh Feedback - 11/3
 
-Now that we have a lot more clarity on what needs to be done, I wonder if we could make the ADR as a whole simpler and easier to read. It may help to keep it focused on the key decisions and important context, following the approach in the other recent ADRs, and capture implementation details in a separate document.
+I’ve suggested simpler titles below, but I’ll leave the final wording to you. Now that we have a lot more clarity on what needs to be done, I think the ADR would be easier to read if it focused on the key decisions and important context, following the approach in the other recent ADRs, with implementation details in a separate document.
+
+I also suggest reordering the decisions. The MPS root and leaf certificate change, currently D6, is the biggest MPS change and should be introduced first as D1. The current D1 would then become D2, with the remaining decisions renumbered in the same order.
 
 
 ## D1 - rpc-go sends AMT's `WeakAlgorithmsRemoved` bit to RPS, which selects the crypto settings
 
-Could we make this decision easier to read? rpc-go reads AMT's `WeakAlgorithmsRemoved` bit through HECI and sends it to RPS as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto settings.
+The decision text should explain the flow directly: rpc-go reads AMT's `WeakAlgorithmsRemoved` bit through HECI and sends it to RPS as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto settings.
 
-Could we simplify the table by removing the `Tuple` column and using three rows: AMT TLS certificate, provisioning certificate, and activation nonce signature? For each row, show what applies when `weakAlgorithmsRemoved` is `true` and when it is `false`. This would make the three separate hash-related requirements easier to compare. The provisioning certificate checks are also covered in D2.
+I suggest simplifying the existing table by removing the `Tuple` column and using **AMT TLS certificate**, **provisioning certificate**, **activation nonce signature**, and **802.1X key pair** as the row headings. Keep the existing content and show the applicable settings for `weakAlgorithmsRemoved` being `true` and `false`; this would make the choices easier to compare. For the AMT TLS certificate, note that RPS signs it using the MPS root; the MPS root and leaf certificate decision is covered in the first decision. The provisioning certificate check is covered in the provisioning-certificate decision.
 
-Could we avoid calling the settings "hardened" and "legacy"? Those labels may become misleading as crypto requirements change.
+RPS also generates the AMT key pair for 802.1X and sends the resulting public key to EA. The wired and Wi-Fi 802.1X paths currently hard-code RSA-2048, so they should use the key settings selected from `weakAlgorithmsRemoved` and forward that generated key to EA. EA itself is not changing. Focused tests that verify the selected key settings are used and the resulting key is sent to EA should be sufficient; a full 802.1X flow test is not needed.
+
+Please avoid calling the settings "hardened" and "legacy," since those labels may become misleading as crypto requirements change.
 
 ## D2 - In RPS, check the provisioning certificate before moving the device to CCM
 
-In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. In the regular ACM path, this happens before activation. In the TLS-enforced path, RPS first activates the device to CCM, sets up TLS, and switches ports; it then gets the provisioning certificate for the ACM upgrade. The new crypto-compatibility check should happen before the initial move to CCM in the TLS-enforced path, where feasible, so an incompatible certificate is caught earlier. The ADR can capture this timing decision; implementation details can go in a separate document.
+In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. In the regular ACM path, this happens before activation. In the TLS-enforced path, RPS first activates the device to CCM, sets up TLS, and switches ports; it then gets the provisioning certificate for the ACM upgrade. The new crypto-compatibility check should happen before the initial move to CCM in the TLS-enforced path, where feasible, so an incompatible certificate is caught earlier.
