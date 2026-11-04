@@ -490,7 +490,16 @@ I also suggest reordering the decisions. The MPS root and leaf certificate chang
 
 The decision text should explain the flow directly: rpc-go reads AMT's `WeakAlgorithmsRemoved` bit through HECI and sends it to RPS as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto settings.
 
-I suggest simplifying the existing table by removing the `Tuple` column and using **AMT TLS certificate**, **provisioning certificate**, **activation nonce signature**, and **802.1X key pair** as the row headings. Keep the existing content and show the applicable settings for `weakAlgorithmsRemoved` being `true` and `false`; this would make the choices easier to compare. For the AMT TLS certificate, note that RPS signs it using the MPS root; the MPS root and leaf certificate decision is covered in the first decision. The provisioning certificate check is covered in the provisioning-certificate decision.
+I suggest replacing the existing tuple table with this simpler comparison:
+
+| Item | `weakAlgorithmsRemoved: true` | `weakAlgorithmsRemoved: false` |
+| --- | --- | --- |
+| AMT TLS certificate | Public key: ECC (`KeyAlgorithm=1`), 384-bit (`KeyLength=384`). Certificate signature hash: SHA-384. | Public key: RSA (`KeyAlgorithm=0`), 2048-bit (`KeyLength=2048`). Certificate signature hash: SHA-256. |
+| Provisioning certificate chain | Each certificate: RSA key, 3072 bits or larger; certificate signature hash: SHA-384. | RSA key, 2048 bits or larger; certificate signature hash: SHA-256 or SHA-384. |
+| Activation nonce signature | SHA-384; `SigningAlgorithm=3`. | SHA-256; `SigningAlgorithm=2`, including when the provisioning certificate uses SHA-384. |
+| 802.1X key pair and signature policy | Public key: ECC (`KeyAlgorithm=1`), 384-bit (`KeyLength=384`); certificate signature hash: SHA-384. | Public key: RSA (`KeyAlgorithm=0`), 2048-bit (`KeyLength=2048`); certificate signature hash: SHA-256. |
+
+For 802.1X, the hash is the certificate signature hash selected by the crypto policy; it is not a parameter of the generated key pair and is not a hash of the public key. For the AMT TLS certificate and provisioning chain, the hash likewise refers to the certificate signature hash. RPS signs the AMT TLS certificate using the MPS root; the MPS root and leaf certificate decision is covered in the first decision. The provisioning certificate check is covered in the provisioning-certificate decision.
 
 RPS also generates the AMT key pair for 802.1X and sends the resulting public key to EA. The wired and Wi-Fi 802.1X paths currently hard-code RSA-2048, so they should use the key settings selected from `weakAlgorithmsRemoved` and forward that generated key to EA. EA itself is not changing. Focused tests that verify the selected key settings are used and the resulting key is sent to EA should be sufficient; a full 802.1X flow test is not needed.
 
