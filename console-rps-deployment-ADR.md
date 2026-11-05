@@ -107,3 +107,12 @@ authenticates these calls with the shared service token from
 ## References
 
 - [Console + RPS Deployment Design](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-design)
+
+## Review Comments - Divneil (5/November/2026)
+
+The current proposal makes "Console" the sole custodian of all device and profile secrets.
+
+This allows "Console" to have access to secrets which it does not need. This is not a least-privilege design.
+
+[Moving away from vault](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-ADR#3-one-database-passwords-stay-there) mentions that "Vault API calls are costly". Is there a performance benchmark done?
+
