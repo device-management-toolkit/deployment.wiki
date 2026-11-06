@@ -8,30 +8,53 @@ Date: 2026-10-12
 
 ### 1.1 CSME crypto-hardening requirements
 
-AMT 22 (Nova Lake) enforces CSME crypto-hardening that disallows use of AES-128, SHA-256, RSA-2K and ECC-256 which
-result into the following key requirements applicable for DMT.
+AMT 22 (Nova Lake) enforces CSME crypto-hardening that disallows use of AES-128, SHA-256, RSA-2K and ECC-256 as described
+here [Transport Layer Security](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2Ftransportlayersecurity.htm) and also list the same here:
 
-| # | Requirement | Bearing |
-| --- | --- | --- |
-| 1 | Remove `TLS_RSA_WITH_AES_128_GCM_SHA256` / `TLS_AES_128_GCM_SHA256` | Constrains what the device offers; MPS cipher list is compliance only. |
-| **2** | Do not accept leaf certificates with RSA-2K or ECC-256 keys in TLS handshake and all WSMAN certificate configuration APIs | Primary driver. Two clauses: the device's own TLS leaf, **and** the MPS server certificate the device validates on CIRA. |
-| 3 | Block TLS RSA-2K Key Pair generation. WSMAN Key Generation API | Removes the alternative to ECC-384. |
-| 4 | `HostBasedSetupServiceSetup()` - hash the certificate with SHA-384, and change `SigningAlgorithm` to **RSA SHA-384 or ECC-384** | Sets the provisioning-certificate digest floor **and** the `SigningAlgorithm` value RPS must send (`3`). |
-| 5 | `HBProvisioningValidateSignature()` - validate the nonce signature **with SHA-384** | Sets the digest RPS signs the provisioning nonce pair with - SHA-384 on AMT 22, which is the firmware half of requirement 4's `SigningAlgorithm` change. Together they fix `SigningAlgorithm=3` as the only admissible value RPS can send on AMT 22. |
-| 6 | `HostBasedSetupServiceUpgradeToAdmin()` - remove SHA-256 from `TlsProvisionCertificateLeafTestCommon()` and `TlsProvisionVerifyLeafCertificate()` | The ACM-upgrade path re-runs leaf validation, so the SHA-384 leaf requirement is enforced a second time at `UpgradeClientToAdmin`, not only at credential bind. |
-| 7 | `HostBasedSetupServiceAddNextCertInChain()` - `TlsUtilsVerifyGeneralCert()` checks **key size and signing algorithm** | Each certificate of the provisioning chain is validated as it is uploaded, so an RSA-2K or SHA-256 certificate *anywhere* in the chain - not just the leaf - is rejected. |
-| 8 | `CFG_StartConfigurationHBased()` (HECI API) - remove `CERT_HASH_ALGORITHM_SHA256` | The local HECI configuration entry point drops SHA-256 as well, so `rpc-go`'s local path cannot be used to work around the WSMAN-side rules. |
-| **9** | `TlsProvisionVerifyLeafCertificate()` - remove SHA-256 | Primary driver. Sets the device leaf signature digest. |
+- AES128-CTS-HMAC-SHA1-96 and TLS_RSA_WITH_AES_128_GCM_SHA256 will no longer be supported for use by Intel AMT TLS but can still be used for 802.1x.
+- Root Certificate Authorities that use SHA256 for provisioning will be removed.
+- Support for secp256r1 (ECC256) TLS named group for key exchange will end. Still allowed for 802.1x for interoporability
+- Certificates using SHA256 will not be allowed to serve as TLS server certificate, CIRA root or client certificate, WS-event root or as a certificate received during a TLS/CIRA/WS-event session. It will also not be possible to generate a pkcs10 request with SHA256.
+- Certificates that use 2K keys will not be allowed to serve as TLS server certificate, CIRA root or client certificate, WS-event root or as a certificate received during a TLS/CIRA/ WS-event session. It will also not be possible to generate 2K key pairs.
+- It will not be possible to use SHA256/2k keys in the following WS-MAN provisioning commands: IPS_HostBasedSetupService.Setup, IPS_HostBasedSetup.UpgradeClientToAdmin, IPS_HostBasedSetup.AddNextCertInChain.
+- It will not be possible to use SHA256 in the Intel MEI command CFG_StartConfigurationHBased.
+- The Intel MEI command CFG_StartConfiguration is no longer available. In addition, initiating PKI remote configuration from MEBX is no longer supported.
 
 ### 1.2 DICE support
 
-Independently of the rules above, AMT 22 on Nova Lake no longer presents a firmware TLS certificate issued under Intel's
-**OnDie CA (ODCA)**. It presents a **DICE** chain instead - a device-identity hierarchy rooted in the chipset, whose
-lower levels are created on the part itself and whose serials are scoped to the firmware version. RPS validates the
-firmware's certificate when it opens the activation tunnel, so it must hold a trust anchor for this new hierarchy;
-otherwise every AMT 22 device either fails verification or is accepted unverified.
+AMT 22 no longer presents a firmware TLS certificate issued under Intel's **OnDie CA (ODCA)**. It presents a **DICE** chain instead - a device-identity hierarchy rooted in the chipset, whose lower levels are created on the part itself and whose serials are scoped to the firmware version.
 
-The scope of DICE is limited to verifying that a genuine Intel platform is being provisioned. It does not cover any other
+The process for [Verifying the ODCA Certificate Chain](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/default.htm?turl=WordDocuments%2FODCA.htm) changes for AMT 22 in one step, the root the chain must reach:
+
+- For AMT 21 and earlier, the chain must reach the Intel ODCA Root CA.
+- For Nova Lake and later, Intel's guidance is to verify against the DICE certificate [Intel_DICE_SubCA_CAID343_1_001.cer](<https://tsci.intel.com/content/DICE/certs/Intel_DICE_SubCA_CAID343_1_001.cer>), which the DCP DICE Global Root CA issues. The trust anchor DMT uses is set in D4.
+
+**How the AMT 22 chain is structured.** AMT presents 7 certificates, leaf first. It does not send the root. With the root,
+the chain has 8 certificates (confirmed by the CSME team).
+
+| # | Certificate | Role |
+| --- | --- | --- |
+| 0 | `AMT RCFG` | The AMT activation certificate |
+| 1 | `CSME NVL SVN 01 AMT CA` | CSME CA for AMT |
+| 2 | `CSME NVL SVN 01 Kernel CA` | CSME kernel CA |
+| 3 | `Intel DICE SubCA CAID:343_1 CSME NVL IDevID` | Device identity (IDevID) CA |
+| 4, 5 | `Intel DICE SubCA CAID:343_1 CSME NVL_D ...` | DICE intermediate CAs. `_D` marks a debug chain, `_P` a production chain (confirmed by the CSME team) |
+| 6 | `Intel DICE SubCA CAID:343_1` | The top certificate AMT sends, issued by the DCP root |
+| - | `DCP DICE Global Root CA` | The root. Not sent, the verifier holds it |
+
+The DICE certificates are 3 to 6. Earlier AMT generations use an ODCA chain, which ends at the Intel ODCA root. This chain was
+captured from a pre-production device. A production chain should have the same shape with `_P` in the names, but none has been
+tested yet.
+
+**Roots.** The verifier must obtain the root from Intel, because anyone can create a self-signed certificate that claims to
+be Intel's (confirmed by the CSME team). Intel publishes the DCP DICE Global Root CA in two editions: the release edition
+signs production hardware, and the debug edition signs pre-production hardware. The top certificate AMT sends has the same
+name in both hierarchies, so its name does not show which one it belongs to.
+
+**ODCA production check.** Intel's ODCA process requires the 4th certificate to be a production ROM CA. That check does not
+apply to a DICE chain. The CSME team will define the DICE equivalent with the factory CA changes.
+
+The scope of DICE for DMT is limited to verifying that an authentic Intel platform is being configured. It does not cover any other
 aspect of provisioning or crypto policy enforcement.
 
 ### 1.3 Firmware reporting the CSME hardening
@@ -63,24 +86,11 @@ Here's how the relevant bits appear across different AMT generations:
 | AMT 21 | `0xE2` | 0 | 1 |
 | AMT 22 | `0xF2` | **1** | 1 |
 
-Bit 4 is set on exactly the generation that has dropped AES-128, SHA-256, RSA-2K and ECC-256 - the requirement set in
-the table above. It is a *capability report*, not a version number: the hardening can reach an older platform through a
-firmware update, and when it does the AMT version still reads 11 or 16 while this bit is the only thing that has
-changed. That makes the bit, and not the version string, the correct input to the crypto policy - see D1.
+**Capability, not version**. Bit 4 is a capability report, not a version number. A firmware update can bring the hardening to an older platform, which still reads AMT 11 or 16 while only this bit changes. The policy that uses it is in D1.
 
-This is capability discovery by the firmware, not a security obligation placed on the software layer. The software reads
-what the firmware expects and configures to match it. A misconfiguration is rejected by the firmware, so configuration
-driven by the software components cannot downgrade the crypto. If a firmware update changes the reported capability on an
-older platform, RPS follows the reported value at the next activation, so nothing has to be assumed in advance. The one
-gap is an older rpc-go that does not forward the bit (see D1).
+**SHA-384 nonce verification has no bit**. The firmware does not report whether host-based setup can verify a SHA-384 nonce signature, and the generations differ: AMT 20.0.5 returns PT_STATUS_INVALID_PT_MODE for SigningAlgorithm = 3, while AMT 21 and AMT 22 accept it. Bit 4 is still enough to decide. Firmware that reports it requires SHA-384, and firmware that does not accepts a SHA-256 nonce signature on every generation from AMT 11 upward. The nonce digest is independent of the digest of the provisioning certificate, so signing the nonce with SHA-256 when bit 4 is not set loses nothing.
 
-**One capability is reported only indirectly:** whether host-based setup can *verify* a SHA-384 nonce signature. There
-is no bit for it, and the generations do not agree - AMT 20.0.5 returns `PT_STATUS_INVALID_PT_MODE` for
-`SigningAlgorithm = 3`, where AMT 21 and AMT 22 accept it. Bit 4 is still sufficient to decide, because the decision
-only ever needs to be made in one direction: firmware that reports the hardening *requires* SHA-384 and therefore
-verifies it, and firmware that does not report it accepts a SHA-256 nonce signature on every generation from AMT 11
-upward. The nonce digest is independent of the digest the provisioning certificate itself was signed with, so nothing is
-lost by signing the nonce with SHA-256 on unhardened firmware.
+> Note: This is not a security obligation on the software layer. The firmware reports what it requires, and the software configures to match. The firmware rejects a configuration that does not meet its requirements, so the software cannot downgrade the crypto. If a firmware update changes the reported capability, the software follows the new value at the next activation.
 
 ### 1.4 Summary
 
@@ -95,7 +105,7 @@ manageable:
 6. A **trust anchor for the Intel DICE hierarchy**, so the firmware's own certificate chain can be verified (§1.2 - not
    a rule from the table above).
 
-> Note: 1-4 and 6 are RPS; 5 is MPS.
+> Note: 1-4 and 6 are RPS; 5 is MPS. In local orchestration mode rpc-go also verifies the AMT certificate chain, so requirement 6 applies to rpc-go as well (D4).
 
 ```mermaid
 flowchart LR
@@ -105,7 +115,7 @@ flowchart LR
   end
 
   subgraph cloud["Management stack"]
-    RPS["RPS<br/>activation and TLS configuration"]
+    RPS["RPS<br/>activation and TLS configuration<br/>embeds the ODCA and DICE trust anchors (req 6)"]
     MPS["MPS<br/>CIRA endpoint"]
     DB[("DB / Vault<br/>profiles, domain PFX, MPS certificates")]
   end
@@ -113,7 +123,7 @@ flowchart LR
   MPS <-- "0 - at startup: root and leaf<br/>(RSA-3072 or RSA-4096 leaf for req 5)" --> DB
   CSME -- "1 - HECI: WeakAlgorithmsRemoved bit 4" --> RPC
   RPC -- "2 - activation payload carries the capability" --> RPS
-  DB -- "3 - profile, SHA-384 provisioning PFX,<br/>DICE anchor (req 6)" --> RPS
+  DB -- "3 - profile, SHA-384 provisioning PFX" --> RPS
   RPS -- "4 - WSMAN over the rpc-go tunnel:<br/>ECC-384 key pair (req 1), SHA-384 leaf (req 2),<br/>chain upload (req 3), SigningAlgorithm 3 (req 4)" --> CSME
   RPS -- "5 - CIRA profile and MPS root" --> CSME
   CSME <-- "6 - CIRA TLS: device validates the<br/>RSA-3072 or RSA-4096 MPS leaf (req 5)" --> MPS
@@ -132,139 +142,108 @@ one capability reported at step 1. The AMT version is used only as a fallback wh
 
 ## 2. Decisions
 
-### D1 - Crypto policy is data keyed on a firmware-reported capability, not a code path
+### D1 - rpc-go sends AMT's `WeakAlgorithmsRemoved` bit to RPS, which selects the crypto settings
 
-**The key is the firmware's own report.** rpc-go reads bit 4 of the change-enabled response (§1.3) during activation and
-ships it in the activation payload as `weakAlgorithmsRemoved`. When the field is present, RPS selects one of two fixed policies (the tuples in the table below) from it,
-whatever the AMT version, so a platform that gained the hardening through a firmware update is handled correctly. Only a
-real boolean counts as a report. When the field is absent, as with an rpc-go that predates it, RPS falls back to the AMT
-version: AMT 22 or later is treated as hardened, everything else as legacy.
+rpc-go reads AMT's `WeakAlgorithmsRemoved` bit (bit 4 of the change-enabled response, §1.3) through HECI during
+activation and sends it to RPS in the activation payload as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto
+settings, whatever the AMT version, so a platform that gained the weak-algorithm removal through a firmware update is
+handled correctly. Only a real boolean counts as a report.
 
-| `weakAlgorithmsRemoved` | Tuple | `hashAlgorithm` (TLS leaf digest) | `rsaKeySize` (root RPS creates) | `deviceKeyPair` | `requiresSha384ProvisioningCert` | Provisioning certificate digest accepted | Nonce digest |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `true` | `HARDENED_CRYPTO_POLICY` | `sha384` | `3072` | `{ KeyAlgorithm: 1, KeyLength: 384 }` | `true` | SHA-384 only | SHA-384 (`SigningAlgorithm` 3) |
-| `false` | `LEGACY_CRYPTO_POLICY` | `sha256` | `2048` | `{ KeyAlgorithm: 0, KeyLength: 2048 }` | `false` | SHA-256 or SHA-384 | SHA-256 (`SigningAlgorithm` 2), even with a SHA-384 certificate |
+| Item | `weakAlgorithmsRemoved: true` | `weakAlgorithmsRemoved: false` |
+| --- | --- | --- |
+| AMT TLS certificate | Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`); Hash: SHA-384 | Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`); Hash: SHA-256 |
+| Root certificate RPS creates | Key: RSA-3072 (`rsaKeySize=3072`) | Key: RSA-2048 (`rsaKeySize=2048`) |
+| Provisioning certificate chain | Key: RSA-3072+; Hash: SHA-384 | Key: RSA-2048+; Hash: SHA-256 or SHA-384 |
+| Provisioning certificate digest accepted | Hash: SHA-384 only (`requiresSha384ProvisioningCert=true`) | Hash: SHA-256 or SHA-384 (`requiresSha384ProvisioningCert=false`) |
+| Activation nonce signature | Hash: SHA-384 (`SigningAlgorithm=3`) | Hash: SHA-256 (`SigningAlgorithm=2`), including with a SHA-384 provisioning certificate |
+| 802.1X key pair and signature policy | Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`); Hash: SHA-384 | Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`); Hash: SHA-256 |
 
-The three digests are independent: the TLS leaf digest depends only on the firmware, the certificate digest is fixed by
-the uploaded provisioning certificate, and the nonce digest is what RPS signs during ACM activation. AMT 20.0.5, for
-example, accepts a SHA-384 certificate but refuses a SHA-384 nonce signature.
+The hashes in the table are independent. The hash of the AMT TLS certificate depends only on the firmware. The hash of the provisioning certificate chain is fixed by the uploaded certificate. The hash of the activation nonce signature is what RPS signs during ACM activation. For example, AMT 20.0.5 accepts a SHA-384 provisioning certificate but refuses a SHA-384 activation nonce signature.
 
-> Note: **A missing field falls back to the AMT version.** An AMT 22 device on an rpc-go that predates the field is still
-treated as hardened, so it gets the right certificates. The remaining gap is a platform below AMT 22 that has the
-hardening through a firmware update and an older rpc-go: it reports nothing, takes the legacy policy, and fails the
-`Put AMT_TLSCredentialContext` bind with `HTTP 500 / AMT-STATUS 1`. The firmware's response does not name the cause.
-That case needs rpc-go to ship before, or with, RPS.
+**Where the settings apply.** RPS uses its public/private key-pair generation class for the AMT TLS certificate used in
+E2E-TLS and for wired and Wi-Fi 802.1X. Each use applies the `weakAlgorithmsRemoved` value sent by rpc-go. EA itself is
+unchanged.
 
-### D2 - Refuse an incompatible provisioning certificate before the ACM request is sent
+**Tests.** Focused tests verify that the selected key settings are used and that the generated 802.1X public key is sent
+to EA. A full 802.1X flow test is not needed.
 
-**Decision.** RPS judges the provisioning certificate against the device's reported capability (D1) before anything is
-sent to the device, and refuses an incompatible one with an error that names the certificate and the problem. A mismatch
-that is left to the firmware shows up as an unexplained rejection, and on a TLS-enforced activation it appears only after
-the device is already in CCM.
+**A missing field falls back to the AMT version.** When the field is absent, as with an rpc-go that predates it, RPS
+treats AMT 22 or later as `true` and everything else as `false`. An AMT 22 device on an older rpc-go therefore still gets
+the right certificates. The remaining gap is a platform below AMT 22 that has the weak-algorithm removal through a firmware
+update and an older rpc-go. It reports nothing, gets the `false` settings, and fails the `Put AMT_TLSCredentialContext`
+bind with `HTTP 500 / AMT-STATUS 1`. The firmware's response does not name the cause. That case needs rpc-go to ship
+before, or with, RPS.
 
-The check has three properties:
+### D2 - In RPS, check the provisioning certificate before moving the device to CCM
 
-- **It covers the whole chain.** Every certificate in the provisioning chain is checked, by signing digest and by key
-  size, not only the leaf. Hardened firmware needs SHA-384 and RSA-3072 or larger throughout, because the firmware
-  validates each certificate as it is uploaded (requirement 7).
-- **It does not depend on the root being trusted.** The compatibility check runs before the certificate's root is matched
-  against the device's trusted-root hashes. Hardened firmware lists those hashes as SHA-384 only, so a root known only by
-  an older hash can never match, and without this ordering such a certificate would fail with a generic "no matching
-  certificate hash" instead of naming the digest.
-- **It runs before the device enters CCM.** The domain certificate is looked up for the device's FQDN suffix and judged
-  before the first activation message, including on a TLS-enforced activation. An incompatible pair therefore never starts
-  provisioning, and the device is never left in CCM with a credential bound.
+RPS selects the provisioning certificate using the device's DNS suffix, and compares the hashes of its certificate chain with the hashes reported by AMT. Before the device is moved to CCM, RPS also judges that certificate against the device's reported capability (D1), and refuses an incompatible one with an error that names the certificate and the problem.
+
+There are two activation paths, and only the TLS-enforced path changes:
+
+| Path | Flow | Change |
+| --- | --- | --- |
+| Regular ACM (non-TLS) | RPS selects the certificate and checks it before activation. | None. This is the existing path and stays unaffected. |
+| TLS-enforced | RPS activates the device to CCM, sets up TLS, switches ports, then gets the provisioning certificate for the ACM upgrade. | The new compatibility check runs before the initial move to CCM, so an incompatible certificate is caught earlier. |
+
+The check has two properties:
+
+- **It covers the whole chain.** Every certificate in the provisioning chain is checked, by signing digest and by key size, not only the leaf. When `weakAlgorithmsRemoved` is `true`, the firmware needs SHA-384 and RSA-3072 or larger throughout, because it validates each certificate as it is uploaded (requirement 7).
+- **It does not depend on the root being trusted.** The compatibility check runs before the certificate's root is matched against the device's trusted-root hashes. With `weakAlgorithmsRemoved` `true`, the firmware lists those hashes as SHA-384 only, so a root known only by an older hash can never match. Without this ordering such a certificate would fail with a generic "no matching certificate hash" and not name the digest.
 
 A refusal is reported in the provisioning status as an activation failure with the reason.
 
-**One direction only.** A SHA-384 certificate is never rejected, because every generation tested accepts one (A2). Older
-firmware also accepts a SHA-256 certificate, so nothing is refused there. The digest used to sign the nonce is a separate
-matter, covered in D1.
 
-### D3 - Copy the elliptic-curve device key into the leaf without parsing it
+### D3 - Use Node crypto for the ECC device key, with node-forge only for certificate encoding
 
-Hardened firmware generates an **ECC-384** key pair, and RPS has to put that public key into a TLS certificate signed by
-the RPS root's RSA key. RPS builds certificates with **node-forge**, which cannot read an elliptic-curve public key.
+When `weakAlgorithmsRemoved` is `true`, AMT generates an **ECC-384** key pair, and RPS has to put that public key into the
+device's TLS certificate. That certificate is signed by the **root CA** the device trusts: the MPS root when it is
+available, otherwise a root RPS creates. The root's key is RSA (D1, D5). RPS builds certificates with **node-forge**, which
+cannot read an elliptic-curve public key.
 
-It does not need to. RPS only has to *place* the key in the certificate, never sign with it, so the key can stay opaque.
-The firmware already returns it in the exact shape a certificate expects - `AMT_PublicPrivateKeyPair.DERKey` is a
-DER-encoded `SubjectPublicKeyInfo`, which *is* the X.509 public-key field - and `forge.pki.certificateToAsn1` will sign
-a `cert.tbsCertificate` the caller supplies instead of building its own.
+Node's built-in `crypto` can read and validate the firmware's key and sign with the root's key, but it cannot build a
+certificate. node-forge can build one, but it cannot read the key.
 
-**Decision.** Splice the firmware's DER key into the certificate body as opaque bytes and let node-forge sign around it.
-RPS does not interpret the key: the bytes in the certificate are identical to those the firmware returned. RSA device
-keys keep the existing direct path.
+**Decision.** RPS builds the certificate body field by field in the order RFC 5280 defines, with the key validated by
+`node:crypto` and node-forge used only to encode names, dates and extensions, and signs it with `node:crypto`. RSA device
+keys keep the existing path.
 
-**Safeguards.** Because the key is placed by position in node-forge's output, which is not a documented interface, two
-checks guard it. The key must have the shape of a `SubjectPublicKeyInfo`, otherwise it is rejected and nothing is signed.
-And before the key is placed, RPS confirms the position still holds the stand-in key it put there, so a change in
-node-forge fails with a clear error instead of producing a bad certificate. The certificate's key identifier is derived
-from the device key, not from the stand-in.
+**Safeguards.** A key that is not a valid elliptic-curve `SubjectPublicKeyInfo` is rejected and nothing is signed. A test
+builds the same certificate with node-forge for an RSA key and requires identical bytes, so a change in node-forge or a
+mistake in the layout fails the build.
 
-### D4 - Pin the Intel DICE **SubCA** as the AMT 22 trust anchor
+**Alternative considered: keep node-forge for signing.** Put the firmware's key into the certificate node-forge builds, and
+let node-forge sign it. Rejected: node-forge can only sign with an RSA key, so if the MPS root ever becomes an
+elliptic-curve key, node-forge could not sign the device certificate. `node:crypto` signs with either key type. The
+approach also depended on the field order of an undocumented node-forge function.
 
-**Decision.** RPS carries Intel's published **`Intel DICE SubCA CAID:343_1`** certificate (elliptic-curve P-384) as a
-trust anchor alongside the existing ODCA anchors, and verifies the DICE chain by the same rules as any other: each
-certificate within its validity window, each signed by the next, and the top of the chain matched to an anchor **by
-certificate fingerprint** - identity proven cryptographically, never by comparing names. The anchor's fingerprint is
-asserted by test so the embedded certificate cannot be substituted unnoticed.
+### D4 - Add DICE trust for AMT 22 while retaining ODCA trust for earlier AMT versions
 
-**SubCA rotation policy.** Intel may introduce a new SubCA, for example a different CAID, so the anchor has to be
-replaceable without disturbing devices that already work.
+AMT is the TLS server and RPS is the TLS client. To establish end-to-end TLS, RPS must verify AMT's certificate chain, using the ODCA trust anchor for earlier AMT generations and DICE for AMT 22.
 
-- **One shared anchor bundle.** RPS and rpc-go use the same set of SubCA anchors and the same verification rules, so a
-  device is genuine to both or to neither. rpc-go needs this because in local orchestration mode it verifies the chain
-  itself, with no RPS involved.
-- **A default shipped in each release.** The current SubCA is built in and works without configuration.
-- **Additional anchors by configuration.** An operator can add a SubCA without a new release. A configured anchor is
-  matched by fingerprint like the built-in one.
-- **Add before removing.** A new SubCA is added alongside the existing one, and the old one stays until every device
-  signed by it has moved, so devices under either keep working.
-- **Fingerprint only.** An anchor is identified by its certificate fingerprint, never by name, and the fingerprint of
-  each built-in anchor is asserted by test.
+RPS verifies the AMT 22 chain (§1.2) against Intel's `DCP DICE Global Root CA` (release edition), which is
+embedded in RPS and taken from Intel, never from the device. The rules are the same as for ODCA: each certificate is within
+its validity window, each is signed by the next, and the top certificate is signed by the trust anchor. Names are never
+used as proof.
 
-**Why the anchor sits at the SubCA and not at the root above it.** Intel publishes two certificates for this hierarchy,
-a DCP DICE Global Root CA and the SubCA beneath it. They do not chain to each other: their key identifiers do not
-correspond, signature verification of the SubCA against the root's public key fails, and the published root's validity
-begins months after the SubCA was issued - the SubCA was signed by a different root key than the one published.
-Anchoring at the global root would therefore verify nothing and reject every AMT 22 device. **Anyone "completing" the
-bundle by adding the global root will break AMT 22 activation.** The SubCA is not a convenient shortcut; against the
-published material it is the only workable anchor - and it is the better posture besides, being an Intel-controlled
-anchor scoped to Intel's own enterprise identifier rather than an industry root that would admit any SubCA it ever
-signs.
+**Why the root and not the SubCA.** Intel's guidance names the SubCA file, but the SubCA has the same name in the release and
+the debug hierarchies (§1.2), so neither its name nor a file fingerprint can tell them apart. The root that signs it can.
 
-**Why a single anchor is sufficient.** The device presents its chain all the way up to and including the SubCA, so the
-anchor appears in the chain itself and matches directly. No intermediate fetching or path building is required.
+**Pre-production hardware.** The debug edition of the DCP root signs pre-production AMT 22 devices. RPS trusts it only
+through a debug configuration, which is turned off by default. Each acceptance through it logs a warning.
 
-**rpc-go must validate DICE too.** In local orchestration mode rpc-go is also a TLS client of the AMT firmware, so it
-meets the same DICE chain and must verify it by the same rules and against the same SubCA anchor. DICE validation is
-therefore needed in rpc-go as well as RPS, and the two should share one anchor and one set of rules so they cannot
-disagree about whether a device is genuine.
-
-**What is deliberately not checked.** Extended Key Usage: AMT's activation leaf carries no `serverAuth` usage, so a
-conventional purpose check would reject a chain that is otherwise entirely valid. Revocation is also not consulted - the
-DICE hierarchy publishes a revocation list covering the on-device levels, but RPS makes no outbound fetch on this path
-today.
+**rpc-go.** In local orchestration mode rpc-go is the TLS client, so it verifies the same chain with the same rules and
+the same anchors.
 
 ### D5 - MPS can reissue the **leaf only**, never the root, and only when enabled
 
-AMT 22 needs a larger MPS server certificate than earlier generations, so a deployment already in the field has to change
-what MPS serves without breaking the devices that trust it.
+AMT 22 requires RSA-3072 or larger keys throughout the MPS server certificate chain, which for our chain means both the root and the leaf. An existing deployment should be able to update the leaf that MPS serves without recreating the root.
 
-**The root cannot move.** The MPS root exists in two places outside MPS, and both are copies of the root, not of the
-leaf:
+**The root cannot move**. Copies of the MPS root are held outside MPS, and none of them is updated when MPS changes:
 
-- **On every provisioned device**, in its trusted-root store. RPS installs it with `AddTrustedRootCertificate`
-  ([`ciraConfiguration.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/stateMachines/ciraConfiguration.ts#L194)
-  for CIRA, [`tls.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/stateMachines/tls.ts#L155) for TLS).
-- **In the RPS database**, in the stored CIRA configuration (the `mps_root_certificate` column of the `ciraconfigs`
-  table, see [`ciraConfigs.ts`](https://github.com/device-management-toolkit/rps/blob/19ced53beda95d3207eadcea59c18fdf8baa5af8/src/data/postgres/tables/ciraConfigs.ts#L65)).
-  This is a snapshot taken when the CIRA configuration was created, shared by every device on that profile, and RPS
-  installs it on devices it provisions later.
+- **On every provisioned device**, in its trusted-root store.
+- **In RPS**, in the stored CIRA configuration. It is a snapshot taken when the configuration was created, it is shared by every device on that profile, and RPS installs it on devices it provisions later.
 
-Neither copy is updated when MPS changes. Regenerating the root therefore leaves every provisioned device trusting the
-old one, and each device needs re-provisioning. The leaf is never stored on a device: MPS presents it on each connection
-and the device checks it against the root it already trusts, so the leaf can be replaced freely.
+Regenerating the root would leave every provisioned device trusting the old one, so each device would need re-provisioning. The leaf is never stored on a device. MPS presents it on each connection and the device checks it against the root it already trusts, so the leaf can be replaced freely.
 
 **Decision.**
 
@@ -273,13 +252,14 @@ and the device checks it against the root it already trusts, so the leaf can be 
 | MPS root | **Never changes.** Created once, at 3072 with SHA-384. |
 | MPS leaf | **Replaceable, but never automatically by default.** MPS reissues the leaf under the existing root on startup only when `mps_cert_reissue_enabled` is `true` and the stored leaf size differs from `mps_cert_key_size`. The root and its key are untouched. |
 | Reissue switch | A **boolean, `mps_cert_reissue_enabled`, default `false`.** With `false`, changing `mps_cert_key_size` does not change the leaf MPS serves. |
-| Leaf size | A **per-deployment** setting: 2048, 3072 or 4096. The default is 2048. |
-| On failure | **Degrade, never regenerate.** If the stored root is missing or unreadable, MPS warns and leaves the certificates alone. |
+| Leaf size | A **per-deployment** setting: 2048, 3072 or 4096. The default is **4096**, the one size that works from AMT 12 to AMT 22 (D6). Set 2048 only for a deployment that does not serve AMT 22. |
+| On failure | **Fail startup, never regenerate.** For an existing deployment, if the stored certificate material is missing or unreadable, MPS fails startup with a clear error rather than continue without it or regenerate it. Fresh installations can still generate their certificates. |
 
-**Why reissue is opt-in.** Some deployments supply their own certificates and rotate the leaf on their own schedule and
-through their own process. MPS replacing that leaf at startup, because a size setting changed, would overwrite a
-certificate the operator manages and could break their rotation. The default therefore leaves the stored leaf alone, and
-an operator who wants MPS to manage the leaf size turns the switch on.
+**Why reissue is opt-in.** Some deployments supply their own certificates and rotate the leaf through their own process.
+Replacing that leaf at startup because a size setting changed would overwrite a certificate the operator manages. The
+default therefore leaves the stored leaf alone. An operator who rotates the leaf does not need the switch: they replace
+the stored leaf with one of the size they want, and MPS serves it. An operator who wants MPS to manage the size turns the
+switch on.
 
 **What testing showed.** CIRA was tested with a SHA-384 provisioning certificate and a 3072-bit root. These are the leaf
 sizes each generation accepted:
@@ -290,60 +270,46 @@ sizes each generation accepted:
 | 16, 18, 20, 21 | 2048, 3072, 4096 |
 | 12 | 2048, 4096 (3072 fails the TLS handshake) |
 
-A **4096-bit leaf works from AMT 12 to AMT 22**. A fleet with no older generation than AMT 12 can use one endpoint with a
-4096-bit leaf. AMT 12 is the exception to a simple "bigger is fine" rule, because it accepts 2048 and 4096 but not 3072.
+A **4096-bit leaf works from AMT 12 to AMT 22**, so a fleet with nothing older than AMT 12 can use one endpoint with a
+4096-bit leaf. A fleet that includes AMT 22 together with a generation that needs a 2048-bit leaf cannot be served by one
+endpoint, see D6.
 
-**What happens at startup.** Both cases follow the same rule, and the only difference is whether a root already exists.
+**At startup**
 
-| Deployment | At startup |
-| --- | --- |
-| **Existing, `mps_cert_reissue_enabled` is `false` (default)** | The stored root and leaf are served unchanged, whatever `mps_cert_key_size` says. If the stored leaf size differs from the setting, MPS logs a warning that names both sizes and says the leaf was not changed, so the difference is visible rather than silent. |
-| **Existing, `mps_cert_reissue_enabled` is `true`** | The stored root is reused. If the stored leaf differs from `mps_cert_key_size`, MPS reissues the leaf under that root, in either direction. Devices keep trusting the chain and nothing is re-provisioned. This is the upgrade path for AMT 22: a deployment that first started on the 2048-bit default is moved to a larger leaf by raising the size and enabling the switch. It is also the way back to a 2048-bit leaf for older generations when AMT 22 is not served. |
-| **Fresh** | No secret exists, so root and leaf are created together. The root is 3072 whatever the setting; the leaf follows `mps_cert_key_size`. The switch has no effect, because nothing is being replaced. Set the size before first start. |
+- **Existing deployment, switch `false` (default).** The stored root and leaf are served unchanged, whatever
+  `mps_cert_key_size` says. If the stored leaf size differs from the setting, MPS logs a warning that names both sizes
+  and says the leaf was not changed.
+- **Existing deployment, switch `true`.** The stored root is reused. If the stored leaf differs from `mps_cert_key_size`,
+  MPS reissues the leaf under that root, in either direction. Devices keep trusting the chain and nothing is
+  re-provisioned. This moves a deployment that started with a 2048-bit leaf up to a larger leaf for AMT 22, and back
+  to 2048 for older generations when AMT 22 is not served.
+- **Fresh deployment.** No secret exists, so root and leaf are created together. The root is 3072 whatever the setting,
+  and the leaf follows `mps_cert_key_size`. The switch has no effect. Set the size before first start.
 
-Operators who rotate the leaf themselves do not need the switch: they replace the stored leaf with one of the size they
-want, and MPS serves it.
+**Checking what is served.** MPS logs the size of its server certificate and root at startup, and the size and cipher for
+each CIRA connection and each failed handshake. Confirm the leaf from these logs or on the wire, because a firmware
+failure from a leaf of the wrong size looks like a device problem.
 
-A fleet that includes AMT 22 together with a generation that needs a 2048-bit leaf cannot be served by one endpoint. That
-case is covered in D6.
+**Follow-ups**
 
-**Checking what is served.** MPS logs the size of its server certificate and root at startup, and logs the size and cipher
-for each CIRA connection and each failed handshake. Confirm the leaf on the wire or in these logs instead of trusting the
-configuration, because a firmware failure from a leaf of the wrong size looks like a device problem.
+- **Rotate the leaf without restarting MPS.** This is the larger follow-up. Once it is supported, the startup reissue path is not expected to be used.
+- **Document in the MPS v2 to v3 breaking-changes document:**
+  - After a leaf rotation, create a new CIRA profile and link it to a new or an existing profile.
+  - The purpose of `mps_cert_reissue_enabled` and its implications.
 
-### D6 - Onboarding AMT 22 is a two-sided change, and a mixed fleet needs two MPS endpoints
+### D6 - One CIRA port for AMT 12-22 vs. two ports to retain AMT 11
 
-**Both sides must move together.** Adding AMT 22 to an existing deployment requires a SHA-384 domain profile on the RPS
-side **and** an MPS server certificate of 3072 or 4096 bits on the other (`mps_cert_key_size`, applied at MPS startup).
-On an existing deployment the size takes effect only with `mps_cert_reissue_enabled` set to `true`, or after the
-operator replaces the leaf. Neither is inferred from the device. An estate that does only the first activates its AMT 22 devices and leaves them
-without CIRA - provisioned, and unmanageable.
+**Decision.** Deprecate AMT 11. MPS supports AMT 12 through AMT 22 on one CIRA port with an RSA-4096 / SHA-384 leaf. AMT 11 is no longer supported with this change.
 
-**A single MPS certificate cannot serve a fleet that includes both AMT 11 and AMT 22.** The two ends of the supported
-range share no leaf size on the CIRA handshake:
+**Not chosen: retain AMT 11.** This would configure two CIRA ports on MPS, with a separate profile for each port: an RSA-2048 leaf for AMT 11 and an RSA-4096 / SHA-384 leaf for AMT 12-22.
 
-| Generation | MPS server certificate sizes that work |
-| --- | --- |
-| AMT 11 | **2048 only.** 4096 is not supported |
-| AMT 12 | **2048 and 4096.** AMT 12.0.95 rejects a 3072-bit leaf - confirmed on hardware |
-| AMT 16, 18, 20, 21 | 2048, 3072 and 4096 |
-| AMT 22 | **3072 and 4096.** A 2048-bit leaf is refused under the hardening rules |
+For AMT 12-22, keep the MPS root at RSA-3072 / SHA-384 and set `minVersion` to `TLSv1.2`. The current [MPS cipher configuration](https://github.com/device-management-toolkit/mps/blob/main/src/utils/certificates.ts#L68) uses the strong cipher list for TLS 1.2 and TLS 1.3, which does not include the cipher AMT 12 needs. Add a `legacy_compatible_ciphers` setting to `mps_tls_config`, defaulting to `true`. When enabled, append `AES128-GCM-SHA256` to the cipher list so AMT 12 can connect. Keep this weakest cipher at the end of the list:
 
-One listening endpoint presents one certificate, so no single value of the setting satisfies both AMT 11 and AMT 22.
-This cannot be detected or reported during activation: it surfaces only at the CIRA handshake, long after RPS has
-finished and reported success.
+```text
+TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES256-GCM-SHA384:AES128-GCM-SHA256
+```
 
-A fleet **without AMT 11** needs only one endpoint, with a **4096-bit** leaf, which works from AMT 12 to AMT 22. Use 4096
-and not 3072 when AMT 12 is present.
-
-**Decision.** A deployment that includes AMT 11 together with AMT 22 runs **MPS with two CIRA endpoints on separate
-ports** - one serving a 2048-bit leaf for AMT 11, one serving a 4096-bit leaf for AMT 12 to AMT 22 - and **one CIRA
-profile per endpoint**, so each device is configured to connect to the port whose certificate its firmware will accept.
-Profile selection is therefore by device generation, and is the operator's decision at enrolment.
-
-Both leaves are issued under the **same MPS root** (D5). The root is what each device installs in its trusted-root
-store, so keeping it common means the two endpoints differ only in the leaf they present - and a device moved between
-profiles still trusts the anchor it already holds.
+D5 addresses the RSA leaf key-size requirement: testing showed AMT 12 rejects an RSA-3072 MPS leaf and accepts RSA-4096. Separately, the MPS cipher configuration must include `AES128-GCM-SHA256` for AMT 12. Both changes are required for AMT 12 compatibility.
 
 ---
 
@@ -354,37 +320,8 @@ profiles still trusts the anchor it already holds.
 | **A1** - Derive `SigningAlgorithm` from the provisioning certificate alone | Tried. AMT 20.0.5 refused the ACM upgrade with `ReturnValue 3`. The firmware's capability is a second input, and it cannot be inferred from the certificate. |
 | **A2** - Refuse a SHA-384 *certificate* on older generations | Tried and **wrong**. AMT 11 and AMT 12 activate with a SHA-384 provisioning certificate, as do AMT 16/18/20, so there is no digest ceiling to enforce. |
 | **A3** - One `useSha384` flag for all three digests | The TLS leaf, the provisioning chain and the nonce signature are not one decision - the nonce digest also depends on what the certificate actually is. The tuple names each digest separately even though the hardening bit moves all of them together today. |
-| **A4** - Anchor DICE at the DCP global root | It does not sign the SubCA (D4), so every AMT 22 device would be rejected. |
-| **A5** - Two full MPS **instances** instead of two ports on one | Reaches much further than the problem: it splits device state, the management API and the UI in two, for a difference that is only in the certificate presented at the handshake. Not rejected outright - see below; it remains a legitimate **customer deployment choice** where the generations are already operated as separate estates. |
+| **A4* - Two full MPS **instances** instead of two ports on one | Reaches much further than the problem: it splits device state, the management API and the UI in two, for a difference that is only in the certificate presented at the handshake. Not rejected outright - see below; it remains a legitimate **customer deployment choice** where the generations are already operated as separate estates. |
 
-**A5 in more detail.** Both options serve two certificates; they differ in how much of the system is duplicated to do
-it.
-
-Running two *instances* means duplicating everything behind the endpoint, and the cost is paid by the components around
-MPS rather than by MPS itself:
-
-- **The Sample Web UI assumes one MPS.** It is configured with a single MPS address and lists devices from it. With two
-  instances a device appears in one or the other, so either the UI learns to merge two sources, or the operator switches
-  between two UIs and has to know in advance which one holds a device.
-- **Device state splits in two.** Connection status, and any record keyed to the live tunnel, lives with the instance
-  the device actually connected to. "Which MPS has this device?" becomes a question somebody has to answer before any
-  management action can be routed.
-- **Redirection must land on the right instance.** KVM, SOL and storage redirection run over the device's existing CIRA
-  tunnel, so a session request is only serviceable by the instance holding it. A load balancer in front of two instances
-  cannot distribute these freely.
-- **Two of everything operationally** - API endpoints and their authentication, certificate material and secrets,
-  monitoring, upgrade and restart windows.
-- **A new way to break the root invariant.** Two instances with independent certificate stores can drift onto two
-  different MPS roots, which is precisely the estate-wide failure D5 exists to prevent. The two-port design keeps one
-  root by construction; two instances keep it only by discipline.
-
-Two ports on one instance avoid all of the above: one device list, one API, one certificate store, one root - and the
-only thing that differs is which leaf is presented on which port.
-
-**When A5 is nevertheless the right choice.** Where the old and new generations are already run as separate estates -
-different sites, different operators, separate upgrade schedules, or a hard requirement to isolate legacy devices - the
-duplication is not an added cost, because it already exists. Treated as a customer decision rather than a product
-default.
 ## 4. Review Comments - Divneil
 
 [ADR Section 1.1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#11-csme-crypto-hardening-requirements)
@@ -444,37 +381,37 @@ Also, if the firmware upgrades of older platforms modifies this capability it co
 
 >> Sudhir: Agreed, this is capability discovery by the firmware and not a security obligation on the software. A misconfiguration is rejected by the firmware, so software cannot downgrade crypto. If a firmware upgrade changes the capability, RPS follows the reported value at the next activation. The only gap is an older rpc-go on an upgraded older platform, which reports nothing. D1 covers it.
 
-[Section 2 D1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d1---crypto-policy-is-data-keyed-on-a-firmware-reported-capability-not-a-code-path)
+[Section 2 D1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d1---rpc-go-sends-amts-weakalgorithmsremoved-bit-to-rps-which-selects-the-crypto-settings)
 - Referring A3, the table is missing nonce sha. Also, if the AMT is clubbing the decision together, why is DMT choosing not to?
 
->> Sudhir: The table now includes the nonce digest. DMT resolves it separately because the firmware does not combine them: AMT 20.0.5 accepts a SHA-384 certificate chain but refuses a SHA-384 nonce signature, and AMT 16, 18, 20 and 21 work with a SHA-384 chain and a SHA-256 nonce. Hardened firmware needs both SHA-384.
+>> Sudhir: The table now includes the nonce digest. DMT resolves it separately because the firmware does not combine them: AMT 20.0.5 accepts a SHA-384 certificate chain but refuses a SHA-384 nonce signature, and AMT 16, 18, 20 and 21 work with a SHA-384 chain and a SHA-256 nonce. Firmware that reports `WeakAlgorithmsRemoved` needs both SHA-384.
 
 
 - Is 802.1x authentication in scope?
 >> Sudhir : Not in scope for this requirement.
 
-[Section 2 D2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d2---refuse-an-incompatible-provisioning-certificate-before-the-acm-request-is-sent)
+[Section 2 D2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d2---in-rps-check-the-provisioning-certificate-before-moving-the-device-to-ccm)
 - Pls remove the rejected content and republish (tagged: "Improvement - reject earlier")
 - If the content is to check the validity of the provisioning certificate, full chain needs to be parsed. Only checking the pfx certificate misaligns with AMT22 requirement of complete chain of higher crypto
 
 >> Sudhir: Removed, and D2 is rewritten to describe the check as implemented.
 
-[Section 2 D3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d3---copy-the-elliptic-curve-device-key-into-the-leaf-without-parsing-it)
+[Section 2 D3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d3---use-node-crypto-for-the-ecc-device-key-with-node-forge-only-for-certificate-encoding)
 - Pls move away for manually patching the undocumented way of supporting ecdsa with node-forge.
 
->> Sudhir: node-forge has no ECC support, so there is no supported way to put an ECC key into a certificate with it. The device's key is already a complete SubjectPublicKeyInfo from AMT, so RPS carries it into the certificate unchanged. No cryptography is hand-written: the hash and RSA signature are still node-forge's. It is three small methods, used only when node-forge's RSA parse fails, so older devices are unaffected. Checks:
-> - The device key must parse as a SubjectPublicKeyInfo, otherwise it is rejected and nothing is signed.
-> - Before overwriting the field that holds the key, the code confirms it still holds the stand-in key it placed there. If node-forge's layout changes, signing fails with a clear error.
+>> Sudhir: Agreed. D3 no longer patches node-forge's output. node-forge cannot read an ECC key, but Node's built-in `crypto` can. RPS validates the firmware's key with `node:crypto`, builds the certificate body field by field in the order RFC 5280 defines, and signs it with `node:crypto`. The key goes into the certificate exactly as `node:crypto` validated it. `node:crypto` cannot create a certificate, so node-forge stays only for the generic encoding of names, dates and extensions. Checks:
+> - The device key must be a valid elliptic-curve `SubjectPublicKeyInfo`, otherwise it is rejected and nothing is signed.
+> - A test builds the same certificate with node-forge for an RSA key and requires identical bytes, so a change in node-forge or a mistake in the layout fails the build.
 >
-> Replacing this needs a maintained certificate library such as `@peculiar/x509` or `pkijs`. Node's built-in `crypto` can parse certificates but cannot create them. That is a larger change and can be taken separately.
+> This was run on an AMT 22 device: the certificate was accepted (`AddCertificate` returned 0) and the TLS connection verified against the MPS root.
 
-[Section 2 D4](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d4---pin-the-intel-dice-subca-as-the-amt-22-trust-anchor)
+[Section 2 D4](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d4---add-dice-trust-for-amt-22-while-retaining-odca-trust-for-earlier-amt-versions)
 - Is there a plan to support with rpc-go?
 - Pls add the plan to provision and rotate subCA
 
->> Sudhir: rpc-go: yes, rpc-go also needs to implement DICE validation in local orchestration mode, using the same SubCA anchor and rules as RPS. D4 now says so. SubCA provisioning and rotation: D4 now has a rotation policy. The current SubCA ships in each release, an operator can add another by configuration, and a new one is added alongside the old before the old is removed. RPS and rpc-go share the same anchors and rules.
+>> Sudhir: rpc-go: yes. In local orchestration mode rpc-go is the TLS client, so it verifies the same chain with the same rules and the same anchors as RPS. D4 says so, and section 1.2 now describes how the AMT 22 chain is built (7 certificates, 8 with the root). SubCA provisioning and rotation: D4 anchors on Intel's DCP DICE root, which RPS embeds and takes from Intel.
 
-[Section 2 D6](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d6---onboarding-amt-22-is-a-two-sided-change-and-a-mixed-fleet-needs-two-mps-endpoints)
+[Section 2 D6](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d6---one-cira-port-for-amt-12-22-vs-two-ports-to-retain-amt-11)
 - Pls refer earlier comment of exploring SNI usage
 
 >> Sudhir: See point 2.
@@ -484,6 +421,8 @@ Also, if the firmware upgrades of older platforms modifies this capability it co
 I’ve suggested simpler titles below, but I’ll leave the final wording to you. Now that we have a lot more clarity on what needs to be done, I think the ADR would be easier to read if it focused on the key decisions and important context, following the approach in the other recent ADRs, with implementation details in a separate document.
 
 I also suggest reordering the decisions. The MPS root and leaf certificate change, currently D6, is the biggest MPS change and should be introduced first as D1. The current D1 would then become D2, with the remaining decisions renumbered in the same order.
+
+>> Sudhir: Titles: adopted for D1, D2, D4 and D6. D3 and D5 keep titles that name their own decision. Focus on key decisions: the rotation, configuration and fingerprint details are out of the decisions and move to an implementation document, which is still to be written. Reordering: not done. Moving the MPS root and leaf decision to D1 renumbers the others and every cross-reference in this doc as well as the git hub issues.
 
 ## D1 - rpc-go sends AMT's `WeakAlgorithmsRemoved` bit to RPS, which selects the crypto settings
 
@@ -502,6 +441,8 @@ RPS uses its public/private key-pair generation class for the AMT TLS certificat
 
 Please avoid calling the settings "hardened" and "legacy," since those labels may become misleading as crypto requirements change.
 
+>> Sudhir: Incorporated. The flow is stated first, and the comparison table replaces the tuple table. I kept two rows from the old table, the root key size RPS creates and the SHA-384 requirement for the provisioning certificate. The key-pair class applies to the AMT TLS certificate (E2E-TLS) and to wired and Wi-Fi 802.1X, EA is unchanged, and the test scope is stated. The settings are named by the reported value, not hardened and legacy. The version fallback and the older rpc-go gap are kept from the earlier D1.
+
 ## D2 - In RPS, check the provisioning certificate before moving the device to CCM
 
 In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. There are two paths, and only the TLS-enforced path needs to change:
@@ -509,9 +450,13 @@ In RPS, the provisioning certificate is selected using the device's DNS suffix, 
 - **Regular ACM path (non-TLS):** The certificate is selected and checked before activation. This is the existing path; no changes are needed, and it should remain unaffected.
 - **TLS-enforced path:** RPS first activates the device to CCM, sets up TLS, and switches ports, then gets the provisioning certificate for the ACM upgrade. Where feasible, the new provisioning-certificate crypto-compatibility check should happen before the initial move to CCM, so an incompatible certificate is caught earlier.
 
+>> Sudhir: Incorporated. D2 has your title and the two paths as a table. On the TLS-enforced path the check runs before the initial move to CCM, stated as a rule and not as "where feasible", because the certificate is looked up by DNS suffix before the first activation message. The whole-chain check and the ordering before the root match are kept from the earlier D2.
+
 ## D3 - Node-forge dependency: ECC not supported limitation
 
 Node's built-in `crypto` supports ECC. Please check whether it can handle the AMT key for this change; if so, this decision may not be needed. Prefer Node crypto in the new implementation where possible, with the longer-term goal of removing the node-forge dependency.
+
+>> Sudhir: Checked. Node's built-in `crypto` can read and validate the AMT key, export it as a `SubjectPublicKeyInfo` and sign with the root's key, but it cannot build a certificate. D3 therefore stays, now using `node:crypto` for the key and the signature and node-forge only for the generic encoding. It was run on an AMT 22 device (`AddCertificate` returned 0). Removing node-forge completely is not part of D3.
 
 ## D4 - Add DICE trust for AMT 22 while retaining ODCA trust for earlier AMT version
 
@@ -519,6 +464,8 @@ AMT is the TLS server and RPS is the TLS client. To establish end-to-end TLS, RP
 
 The SubCA rotation, configuration, and fingerprint details seem outside this decision; move them to implementation documentation or remove them if they are not needed.
 
+
+>> Sudhir: Incorporated. Section 1.2 now explains how the AMT 22 chain is built: 7 certificates sent, 8 with the root, and where the DICE certificates sit (confirmed by the CSME team). The chain was captured from a pre-production device, and a production chain is not yet captured. The rotation, configuration and fingerprint details are removed from D4. D4 now anchors on the release DCP DICE root, with the debug root behind a configuration that is off by default.
 
 ## D5 - Reissue the MPS leaf without changing the root
 
@@ -531,11 +478,13 @@ The table captures everything we need. Just two questions/changes:
 
 The larger follow-up is to rotate the leaf certificate without restarting MPS. Once that is supported, I don't expect customers to use this startup-time reissue path.
 
-Also, we need to document these as part of our breaking changes doc from v2 to v3 of MPS: 
-- After a leaf rotation, add that hey need to create a new CIRA profile and link it to a new profile or exisiting profile. 
+Also, we need to document these as part of our breaking changes doc from v2 to v3 of MPS:
+- After a leaf rotation, add that hey need to create a new CIRA profile and link it to a new profile or exisiting profile.
 - The purpose of mps_cert_reissue_enabled and the implications
 
 I like that you added why reissue is opt-in: customers own their deployments, and should not be forced to change or replace customer-managed certificates.
+
+>> Sudhir: Incorporated, with one difference. The table is kept. "Degrade, never regenerate" is now "Fail startup, never regenerate", with the meaning you gave. The follow-ups are recorded: rotate the leaf without restarting MPS, and document in the v2 to v3 breaking-changes document the new CIRA profile after a leaf rotation and the purpose of `mps_cert_reissue_enabled`. The opt-in rationale is kept. The difference: the default leaf size is 4096, not 3072, because AMT 12 refuses a 3072 leaf and D6 serves AMT 12 to AMT 22 on one port. 3072 works for AMT 16 to AMT 22 and can be set per deployment.
 
 ## D6 - One CIRA port for AMT 12-22 vs. two ports to retain AMT 11
 
@@ -549,3 +498,5 @@ TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDH
 ```
 
 D1 addresses the RSA leaf key-size requirement: AMT 12 test notes say AMT 12 rejects an RSA-3072 MPS leaf and accepts RSA-4096. Separately, the MPS cipher configuration must include `AES128-GCM-SHA256` for AMT 12. Both changes are required for AMT 12 compatibility.
+
+>> Sudhir: Incorporated. D6 states the decision: deprecate AMT 11, with one CIRA port and an RSA-4096 / SHA-384 leaf for AMT 12 to AMT 22, and AMT 11 is no longer supported. Retaining AMT 11 (two ports, with an RSA-2048 leaf for AMT 11) is recorded as not chosen. The AMT 12 details are in D6: the MPS root stays at RSA-3072 / SHA-384 with `minVersion` `TLSv1.2`, and a `legacy_compatible_ciphers` setting (default `true`) appends `AES128-GCM-SHA256` at the end of the cipher list. The leaf key-size reference in D6 now points to D5, since the MPS leaf decision is D5.
