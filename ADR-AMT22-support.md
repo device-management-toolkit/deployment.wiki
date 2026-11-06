@@ -539,7 +539,13 @@ I like that you added why reissue is opt-in: customers own their deployments, an
 
 ## D6 - One CIRA port for AMT 12-22 vs. two ports to retain AMT 11
 
-- **Retain AMT 11:** Configure two CIRA ports on MPS, with a separate profile for each port.
-- **Deprecate AMT 11 (preferred):** Support AMT 12 through AMT 22 on one CIRA port. Make this the decision and state clearly that AMT 11 is no longer supported.
+- **Deprecate AMT 11 (preferred):** Support AMT 12 through AMT 22 on one CIRA port with an RSA-4096 / SHA-384 MPS leaf. State clearly that AMT 11 is no longer supported.
+- **Retain AMT 11:** Configure two CIRA ports on MPS, with a separate profile for each port: an RSA-2048 leaf for AMT 11 and an RSA-4096 / SHA-384 leaf for AMT 12-22.
 
-D6 is WIP, will add a few things that are not yet captured.
+For AMT 12-22, keep the MPS root at RSA-3072 / SHA-384 and set `minVersion` to `TLSv1.2`. The current [MPS cipher configuration](https://github.com/device-management-toolkit/mps/blob/main/src/utils/certificates.ts#L68) uses the strong cipher list for TLS 1.2 and TLS 1.3, which does not include the cipher AMT 12 needs. Add a `legacy_compatible_ciphers` setting to `mps_tls_config`, defaulting to `true`. When enabled, append `AES128-GCM-SHA256` to the cipher list so AMT 12 can connect. Keep this weakest cipher at the end of the list:
+
+```text
+TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES256-GCM-SHA384:AES128-GCM-SHA256
+```
+
+D1 addresses the RSA leaf key-size requirement: AMT 12 test notes say AMT 12 rejects an RSA-3072 MPS leaf and accepts RSA-4096. Separately, the MPS cipher configuration must include `AES128-GCM-SHA256` for AMT 12. Both changes are required for AMT 12 compatibility.
