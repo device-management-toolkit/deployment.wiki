@@ -1,8 +1,12 @@
 Welcome to the open-amt-cloud-toolkit wiki!
 
-# Development Environment
-  https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/wiki/Development-Environment
+# Architecture
 
+* [[Device-Management-Toolkit-Architecture-Deep-Dive]] - A comprehensive technical guide covering microservice deployment, device lifecycle, CIRA connectivity, command execution flows, WSMAN protocol, and E2E TLS activation.
+
+# Development Environment
+
+* [Development Environment](https://github.com/open-amt-cloud-toolkit/open-amt-cloud-toolkit/wiki/Development-Environment)
 
 # Azure related topics
 
@@ -13,5 +17,5 @@ Welcome to the open-amt-cloud-toolkit wiki!
 
 | ADR | Status |
 | --- | --- |
-| [[ADR-AMT22-support]] | Proposed |
+| [[ADR-AMT22-support]] | Accepted |
 | [[console-rps-deployment-ADR]] | Proposed |
