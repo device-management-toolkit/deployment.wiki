@@ -5,6 +5,7 @@ Proposal for deploying Console with existing RPS infrastructure
 
 ## Contents
 
+- [Deployment Models](#deployment-models)
 - [Architectural Decisions](#architectural-decisions)
   - [1 Console owns profiles, RPS orchestrates provisioning](#1-console-owns-profiles-rps-orchestrates-provisioning)
   - [2 RPS authenticates to Console with a shared service token](#2-rps-authenticates-to-console-with-a-shared-service-token)
@@ -12,6 +13,20 @@ Proposal for deploying Console with existing RPS infrastructure
   - [4 Vault holds certificates and the app encryption key](#4-vault-holds-certificates-and-the-app-encryption-key)
   - [5 Console must match the MPS device API, including upsert on POST](#5-console-must-match-the-mps-device-api-including-upsert-on-post)
 - [References](#references)
+
+## Deployment Models
+
+- Console in the cloud is the primary deployment model, for provisioning that trusts the device's
+  OS:
+  - rpc-go provisions the device directly against Console, using local orchestration.
+  - Console owns the profiles, CIRA, wireless, 802.1x and domain configuration a device needs.
+- Console + RPS is an optional deployment model, for customers who do not trust the device's OS for
+  provisioning:
+  - rpc-go provisions the device through RPS, using remote orchestration.
+  - RPS is added on top of an existing Console deployment without redeploying it, and reads its
+    configuration from Console's API, per
+    [1](#1-console-owns-profiles-rps-orchestrates-provisioning).
+- All five decisions below stand for the Console + RPS model.
 
 ## Architectural Decisions
 
@@ -92,6 +107,9 @@ Console reads it from Vault at startup instead of local configuration.
 **Consequences:** The key that encrypts passwords in the database is itself Vault-backed, without
 putting the passwords themselves in Vault.
 
+**Note:** RPS reading and writing its secrets directly in Vault, instead of through Console, is an
+enhancement to be taken up later if required.
+
 ### 5 Console must match the MPS device API, including upsert on POST
 
 **Status:** Proposed
@@ -115,4 +133,16 @@ The current proposal makes "Console" the sole custodian of all device and profil
 This allows "Console" to have access to secrets which it does not need. This is not a least-privilege design.
 
 [Moving away from vault](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-ADR#3-one-database-passwords-stay-there) mentions that "Vault API calls are costly". Is there a performance benchmark done?
+
+### Reply
+
+Console standalone is the primary deployment model and already needs these secrets for rpc-go
+activating directly against it; Console + RPS, covered by this ADR, is the optional model layered
+on top of that existing Console deployment. See [Deployment Models](#deployment-models).
+
+For Console + RPS, the least-privilege point stands: Console ends up holding secrets that only RPS
+needs. Letting RPS read and write those secrets in Vault directly, instead of through Console, is a
+later enhancement, to be taken up if required rather than as part of this ADR.
+
+No benchmark has been run for the Vault API cost claim.
 
