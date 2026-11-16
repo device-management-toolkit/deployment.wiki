@@ -1,8 +1,8 @@
 # ADR: Intel AMT 22 support in RPS, MPS and RPC-GO
 
-Date: 2026-10-12
+Date: 2026-11-16
 
-## Status: Proposed
+## Status: Accepted
 
 ## 1. Context and requirements
 
@@ -196,8 +196,8 @@ A refusal is reported in the provisioning status as an activation failure with t
 ### D3 - Use Node crypto for the ECC device key, with node-forge only for certificate encoding
 
 When `weakAlgorithmsRemoved` is `true`, AMT generates an **ECC-384** key pair, and RPS has to put that public key into the
-device's TLS certificate. That certificate is signed by the **root CA** the device trusts: the MPS root when it is
-available, otherwise a root RPS creates. The root's key is RSA (D1, D5). RPS builds certificates with **node-forge**, which
+device's TLS certificate. That certificate is signed by the **root CA** the device trusts: the MPS root.
+The root's key is RSA (D1, D5). RPS builds certificates with **node-forge**, which
 cannot read an elliptic-curve public key.
 
 Node's built-in `crypto` can read and validate the firmware's key and sign with the root's key, but it cannot build a
@@ -321,182 +321,3 @@ D5 addresses the RSA leaf key-size requirement: testing showed AMT 12 rejects an
 | **A2** - Refuse a SHA-384 *certificate* on older generations | Tried and **wrong**. AMT 11 and AMT 12 activate with a SHA-384 provisioning certificate, as do AMT 16/18/20, so there is no digest ceiling to enforce. |
 | **A3** - One `useSha384` flag for all three digests | The TLS leaf, the provisioning chain and the nonce signature are not one decision - the nonce digest also depends on what the certificate actually is. The tuple names each digest separately even though the hardening bit moves all of them together today. |
 | **A4* - Two full MPS **instances** instead of two ports on one | Reaches much further than the problem: it splits device state, the management API and the UI in two, for a difference that is only in the certificate presented at the handshake. Not rejected outright - see below; it remains a legitimate **customer deployment choice** where the generations are already operated as separate estates. |
-
-## 4. Review Comments - Divneil
-
-[ADR Section 1.1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#11-csme-crypto-hardening-requirements)
-I would suggest to rephrase the table into 3 columns for better clarity. One of the examples below.
-|AMT22 Changes| DMT Component(s) Impacted | Impact|
-| -------- | -------- | -------- |
-| TLS Cipher Suite Dropped (TLS_RSA_WITH_AES_128_GCM_SHA256 / TLS_AES_128_GCM_SHA256) | MPS, rpc-go | To be decided??
-
->> Sudhir : These are the requirements as provided by the AMT22 RCR. Section 1 talks about the requirments and the context and in the Summary I have provided what is for RPS and what is for MPS.
-
-1. There are 2 points here:
-  - MPS impact: I believe none
-    - AMT is TLS client of MPS, and if AMT stops some ciphers and MPS is changed in response to that, how will the earlier AMT devices function?
-    - Does AMT now supports TLS1.3?
-  -  rpc-go impact: I believe none
-     - rpc-go is TLS client of AMT over LMS. So, the impact needs to be mentioned depending on the TLS version. go does not allow cipher suites modification for TLS1.3. So, if AMT stops some ciphers but still comply to the TLS specification, no impact either.
-
->> Sudhir: MPS impact is none on functionally. AMT is the TLS client of MPS and AMT 22 now offers TLS 1.3 and 1.2 with AES-256 suites only. From a capture of an AMT 22 ClientHello to MPS: `TLS_AES_256_GCM_SHA384`, `ECDHE_ECDSA_AES256_GCM_SHA384`, `ECDHE_RSA_AES256_GCM_SHA384` and a DHE AES-256 suite. Earlier devices are unaffected because MPS still offers the older suites. rpc-go has no impact: it is a TLS client of AMT over LMS and Go does not let us restrict TLS 1.3 suites. The MPS cipher list is for compliance only.
-
-2. MPS generates AMT22 and previous version compatible leaf certificates. Doesn't AMT support SNI to distinguish between correct endpoints rather than exposing 2 ports?
-
->> AMT does not support SNI
-
-3. OK.
-
-4. RSA keysize should be specified as RSA3072. Do you mean that provisioning certificate should be bumped up to use RSA3072/SHA384 combination otherwise AMT22 will reject the ACM provisioning? Currently D2 checks only the hash algorithm, not the key size.
-
->> Sudhir: Yes. Requirement 7 means every certificate in the provisioning chain is checked for key size and signing algorithm as it is uploaded, so RSA-3072 or larger with SHA-384 is needed. RPS currently checks only the digest of the leaf, not the key size or the rest of the chain (see D2).
-
-5.  Is a correlation being established between the provisioning certificate crypto and nonce signing? It reads as if customers need 2 provisioning certificates, RSA2048/SHA256 and RSA3072/SHA384. Doesn't one RSA3072/SHA384 provisioning certificate work? Its RSA3072 key could sign the nonce over SHA256 for earlier AMT versions.
-
->> Sudhir: One SHA-384 provisioning certificate is enough. We tested an RSA-4096 / SHA-384 chain: older firmware worked with a SHA-256 nonce signature (`SigningAlgorithm` 2), and AMT 22 with a SHA-384 nonce (`SigningAlgorithm` 3). An RSA-3072 leaf is untested. The table shows the results.
-
-6. Maps to point 4.
-
-7. This impacts the provisioning certificate so maps to point 4.
-
-8. This either looks like leaf certificate or provisioning certificate. Pls clarify. Also, does this ADR local rpc-go functionality?
-
->> Sudhir: This is neither the leaf nor the provisioning certificate digest. It is the hash algorithm for the local HECI configuration entry point that rpc-go's local activation uses. This ADR covers the RPS and MPS flow and only adds the capability read and forwarding to rpc-go. SHA-384 handling in rpc-go's local activation is not changed here.
-
-9. Looks Duplicate of point 4. What is primary driver?
-
->> Sudhir: Not a duplicate. Point 9 is the digest of the TLS leaf the device accepts, which is the certificate RPS creates for the device. Point 4 is the provisioning certificate digest and `SigningAlgorithm`. The primary drivers are points 2 and 9.
-
-[ADR Section 1.2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#12-dice-support)
-- Pls do specify that the scope of DICE is only to check if a genuine Intel platform is getting provisioned.
-- Is there more to it?
-
->> Sudhir: Agreed. The scope of DICE is only to check that a genuine Intel platform is being provisioned. §1.2 now says so. **[the §1.2 text still needs that sentence]**
-
-
-[ADR Section 1.3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#13-firmware-reporting-the-csme-hardening)
-Pls state that this is a capability discovery of the AMT firmware and not a security obligation on the software layer, so, that the configuration criteria is met as per the firmware expectation. A misconfiguration gets rejected by AMT firmware, so, downgrading crypto capabilities cannot be performed by the software components driven configuration.
-
-Also, if the firmware upgrades of older platforms modifies this capability it could potentially breaks the existing systems, so, pls make sure that this could happen or not. A speculation brings uncertainity to the deployment
-
->> Sudhir: Agreed, this is capability discovery by the firmware and not a security obligation on the software. A misconfiguration is rejected by the firmware, so software cannot downgrade crypto. If a firmware upgrade changes the capability, RPS follows the reported value at the next activation. The only gap is an older rpc-go on an upgraded older platform, which reports nothing. D1 covers it.
-
-[Section 2 D1](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d1---rpc-go-sends-amts-weakalgorithmsremoved-bit-to-rps-which-selects-the-crypto-settings)
-- Referring A3, the table is missing nonce sha. Also, if the AMT is clubbing the decision together, why is DMT choosing not to?
-
->> Sudhir: The table now includes the nonce digest. DMT resolves it separately because the firmware does not combine them: AMT 20.0.5 accepts a SHA-384 certificate chain but refuses a SHA-384 nonce signature, and AMT 16, 18, 20 and 21 work with a SHA-384 chain and a SHA-256 nonce. Firmware that reports `WeakAlgorithmsRemoved` needs both SHA-384.
-
-
-- Is 802.1x authentication in scope?
->> Sudhir : Not in scope for this requirement.
-
-[Section 2 D2](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d2---in-rps-check-the-provisioning-certificate-before-moving-the-device-to-ccm)
-- Pls remove the rejected content and republish (tagged: "Improvement - reject earlier")
-- If the content is to check the validity of the provisioning certificate, full chain needs to be parsed. Only checking the pfx certificate misaligns with AMT22 requirement of complete chain of higher crypto
-
->> Sudhir: Removed, and D2 is rewritten to describe the check as implemented.
-
-[Section 2 D3](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d3---use-node-crypto-for-the-ecc-device-key-with-node-forge-only-for-certificate-encoding)
-- Pls move away for manually patching the undocumented way of supporting ecdsa with node-forge.
-
->> Sudhir: Agreed. D3 no longer patches node-forge's output. node-forge cannot read an ECC key, but Node's built-in `crypto` can. RPS validates the firmware's key with `node:crypto`, builds the certificate body field by field in the order RFC 5280 defines, and signs it with `node:crypto`. The key goes into the certificate exactly as `node:crypto` validated it. `node:crypto` cannot create a certificate, so node-forge stays only for the generic encoding of names, dates and extensions. Checks:
-> - The device key must be a valid elliptic-curve `SubjectPublicKeyInfo`, otherwise it is rejected and nothing is signed.
-> - A test builds the same certificate with node-forge for an RSA key and requires identical bytes, so a change in node-forge or a mistake in the layout fails the build.
->
-> This was run on an AMT 22 device: the certificate was accepted (`AddCertificate` returned 0) and the TLS connection verified against the MPS root.
-
-[Section 2 D4](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d4---add-dice-trust-for-amt-22-while-retaining-odca-trust-for-earlier-amt-versions)
-- Is there a plan to support with rpc-go?
-- Pls add the plan to provision and rotate subCA
-
->> Sudhir: rpc-go: yes. In local orchestration mode rpc-go is the TLS client, so it verifies the same chain with the same rules and the same anchors as RPS. D4 says so, and section 1.2 now describes how the AMT 22 chain is built (7 certificates, 8 with the root). SubCA provisioning and rotation: D4 anchors on Intel's DCP DICE root, which RPS embeds and takes from Intel.
-
-[Section 2 D6](https://github.com/device-management-toolkit/deployment/wiki/ADR-AMT22-support#d6---one-cira-port-for-amt-12-22-vs-two-ports-to-retain-amt-11)
-- Pls refer earlier comment of exploring SNI usage
-
->> Sudhir: See point 2.
-
-## Ganesh Feedback - 11/3
-
-I’ve suggested simpler titles below, but I’ll leave the final wording to you. Now that we have a lot more clarity on what needs to be done, I think the ADR would be easier to read if it focused on the key decisions and important context, following the approach in the other recent ADRs, with implementation details in a separate document.
-
-I also suggest reordering the decisions. The MPS root and leaf certificate change, currently D6, is the biggest MPS change and should be introduced first as D1. The current D1 would then become D2, with the remaining decisions renumbered in the same order.
-
->> Sudhir: Titles: adopted for D1, D2, D4 and D6. D3 and D5 keep titles that name their own decision. Focus on key decisions: the rotation, configuration and fingerprint details are out of the decisions and move to an implementation document, which is still to be written. Reordering: not done. Moving the MPS root and leaf decision to D1 renumbers the others and every cross-reference in this doc as well as the git hub issues.
-
-## D1 - rpc-go sends AMT's `WeakAlgorithmsRemoved` bit to RPS, which selects the crypto settings
-
-The decision text should explain the flow directly: rpc-go reads AMT's `WeakAlgorithmsRemoved` bit through HECI and sends it to RPS as `weakAlgorithmsRemoved`. RPS uses it to choose the crypto settings.
-
-I suggest replacing the existing tuple table with this simpler comparison:
-
-| Item | `weakAlgorithmsRemoved: true` | `weakAlgorithmsRemoved: false` |
-| --- | --- | --- |
-| AMT TLS certificate | &bull; Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`).<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`).<br>&bull; Hash: SHA-256. |
-| Provisioning certificate chain | &bull; Key: RSA-3072+.<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048+.<br>&bull; Hash: SHA-256 or SHA-384. |
-| Activation nonce signature | &bull; Hash: SHA-384.<br>&bull; `SigningAlgorithm=3`. | &bull; Hash: SHA-256.<br>&bull; `SigningAlgorithm=2`, including with a SHA-384 provisioning certificate. |
-| 802.1X key pair and signature policy | &bull; Key: ECC-384 (`KeyAlgorithm=1`, `KeyLength=384`).<br>&bull; Hash: SHA-384. | &bull; Key: RSA-2048 (`KeyAlgorithm=0`, `KeyLength=2048`).<br>&bull; Hash: SHA-256. |
-
-RPS uses its public/private key-pair generation class for the AMT TLS certificate used in E2E-TLS and for wired and Wi-Fi 802.1X. Each use should apply the `weakAlgorithmsRemoved` setting sent by rpc-go. EA itself is unchanged. Focused tests should verify the selected key settings are used and that the generated 802.1X public key is sent to EA; a full 802.1X flow test is not needed.
-
-Please avoid calling the settings "hardened" and "legacy," since those labels may become misleading as crypto requirements change.
-
->> Sudhir: Incorporated. The flow is stated first, and the comparison table replaces the tuple table. I kept two rows from the old table, the root key size RPS creates and the SHA-384 requirement for the provisioning certificate. The key-pair class applies to the AMT TLS certificate (E2E-TLS) and to wired and Wi-Fi 802.1X, EA is unchanged, and the test scope is stated. The settings are named by the reported value, not hardened and legacy. The version fallback and the older rpc-go gap are kept from the earlier D1.
-
-## D2 - In RPS, check the provisioning certificate before moving the device to CCM
-
-In RPS, the provisioning certificate is selected using the device's DNS suffix, and its certificate-chain hashes are compared with the hashes reported by AMT. There are two paths, and only the TLS-enforced path needs to change:
-
-- **Regular ACM path (non-TLS):** The certificate is selected and checked before activation. This is the existing path; no changes are needed, and it should remain unaffected.
-- **TLS-enforced path:** RPS first activates the device to CCM, sets up TLS, and switches ports, then gets the provisioning certificate for the ACM upgrade. Where feasible, the new provisioning-certificate crypto-compatibility check should happen before the initial move to CCM, so an incompatible certificate is caught earlier.
-
->> Sudhir: Incorporated. D2 has your title and the two paths as a table. On the TLS-enforced path the check runs before the initial move to CCM, stated as a rule and not as "where feasible", because the certificate is looked up by DNS suffix before the first activation message. The whole-chain check and the ordering before the root match are kept from the earlier D2.
-
-## D3 - Node-forge dependency: ECC not supported limitation
-
-Node's built-in `crypto` supports ECC. Please check whether it can handle the AMT key for this change; if so, this decision may not be needed. Prefer Node crypto in the new implementation where possible, with the longer-term goal of removing the node-forge dependency.
-
->> Sudhir: Checked. Node's built-in `crypto` can read and validate the AMT key, export it as a `SubjectPublicKeyInfo` and sign with the root's key, but it cannot build a certificate. D3 therefore stays, now using `node:crypto` for the key and the signature and node-forge only for the generic encoding. It was run on an AMT 22 device (`AddCertificate` returned 0). Removing node-forge completely is not part of D3.
-
-## D4 - Add DICE trust for AMT 22 while retaining ODCA trust for earlier AMT version
-
-AMT is the TLS server and RPS is the TLS client. To establish end-to-end TLS, RPS must verify AMT's certificate chain, using the ODCA trust anchor for earlier AMT generations and DICE for AMT 22. I don't yet understand how the AMT 22 DICE chain is structured: how many certificates AMT presents and where the DICE certificate sits in the chain. The current description still feels vague. If you already know of relevant AMT SDK documentation or internal notes, I'd be glad to review them. I'll look for them as well and provide feedback after reviewing.
-
-The SubCA rotation, configuration, and fingerprint details seem outside this decision; move them to implementation documentation or remove them if they are not needed.
-
-
->> Sudhir: Incorporated. Section 1.2 now explains how the AMT 22 chain is built: 7 certificates sent, 8 with the root, and where the DICE certificates sit (confirmed by the CSME team). The chain was captured from a pre-production device, and a production chain is not yet captured. The rotation, configuration and fingerprint details are removed from D4. D4 now anchors on the release DCP DICE root, with the debug root behind a configuration that is off by default.
-
-## D5 - Reissue the MPS leaf without changing the root
-
-AMT 22 requires RSA-3072 or larger keys throughout the MPS server certificate chain. For our chain, that means both the root and leaf. An existing deployment should be able to update the leaf MPS serves to meet this requirement without recreating the root.
-
-The table captures everything we need. Just two questions/changes:
-
-- What does “Degrade, never regenerate” mean in practice? For an existing deployment, if required stored certificate material is missing or unreadable, MPS should fail startup with a clear error rather than continue without it or regenerate it. Fresh installations can still generate their certificates.
-- With the major release adding NVL support, change the default MPS leaf key size in the table from RSA-2048 to RSA-3072.
-
-The larger follow-up is to rotate the leaf certificate without restarting MPS. Once that is supported, I don't expect customers to use this startup-time reissue path.
-
-Also, we need to document these as part of our breaking changes doc from v2 to v3 of MPS:
-- After a leaf rotation, add that hey need to create a new CIRA profile and link it to a new profile or exisiting profile.
-- The purpose of mps_cert_reissue_enabled and the implications
-
-I like that you added why reissue is opt-in: customers own their deployments, and should not be forced to change or replace customer-managed certificates.
-
->> Sudhir: Incorporated, with one difference. The table is kept. "Degrade, never regenerate" is now "Fail startup, never regenerate", with the meaning you gave. The follow-ups are recorded: rotate the leaf without restarting MPS, and document in the v2 to v3 breaking-changes document the new CIRA profile after a leaf rotation and the purpose of `mps_cert_reissue_enabled`. The opt-in rationale is kept. The difference: the default leaf size is 4096, not 3072, because AMT 12 refuses a 3072 leaf and D6 serves AMT 12 to AMT 22 on one port. 3072 works for AMT 16 to AMT 22 and can be set per deployment.
-
-## D6 - One CIRA port for AMT 12-22 vs. two ports to retain AMT 11
-
-- **Deprecate AMT 11 (preferred):** Support AMT 12 through AMT 22 on one CIRA port with an RSA-4096 / SHA-384 MPS leaf. State clearly that AMT 11 is no longer supported.
-- **Retain AMT 11:** Configure two CIRA ports on MPS, with a separate profile for each port: an RSA-2048 leaf for AMT 11 and an RSA-4096 / SHA-384 leaf for AMT 12-22.
-
-For AMT 12-22, keep the MPS root at RSA-3072 / SHA-384 and set `minVersion` to `TLSv1.2`. The current [MPS cipher configuration](https://github.com/device-management-toolkit/mps/blob/main/src/utils/certificates.ts#L68) uses the strong cipher list for TLS 1.2 and TLS 1.3, which does not include the cipher AMT 12 needs. Add a `legacy_compatible_ciphers` setting to `mps_tls_config`, defaulting to `true`. When enabled, append `AES128-GCM-SHA256` to the cipher list so AMT 12 can connect. Keep this weakest cipher at the end of the list:
-
-```text
-TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES256-GCM-SHA384:AES128-GCM-SHA256
-```
-
-D1 addresses the RSA leaf key-size requirement: AMT 12 test notes say AMT 12 rejects an RSA-3072 MPS leaf and accepts RSA-4096. Separately, the MPS cipher configuration must include `AES128-GCM-SHA256` for AMT 12. Both changes are required for AMT 12 compatibility.
-
->> Sudhir: Incorporated. D6 states the decision: deprecate AMT 11, with one CIRA port and an RSA-4096 / SHA-384 leaf for AMT 12 to AMT 22, and AMT 11 is no longer supported. Retaining AMT 11 (two ports, with an RSA-2048 leaf for AMT 11) is recorded as not chosen. The AMT 12 details are in D6: the MPS root stays at RSA-3072 / SHA-384 with `minVersion` `TLSv1.2`, and a `legacy_compatible_ciphers` setting (default `true`) appends `AES128-GCM-SHA256` at the end of the cipher list. The leaf key-size reference in D6 now points to D5, since the MPS leaf decision is D5.
