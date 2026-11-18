@@ -10,8 +10,6 @@ Another internal solution also follows a similar approach, where certificates an
 
 From a deployment perspective, I'd like to see three options supported in Cloud-v3. The third option would retain the existing Vault-based secret storage approach for customers who prefer to store all their secrets directly in Vault/OpenBao.
 
-The intent is not to move away from Vault entirely, but to provide flexibility based on customer requirements and deployment preferences.
-
 I've outlined the three options in the attached architecture proposal for discussion.
 
 In Cloud-v3, Console replaces MPS as the primary component and owns provisioning profile, configuration, and device management APIs. The options below vary orchestration and secret storage; RPS can be added in Options 2 and 3 without redeploying an existing Console environment.
