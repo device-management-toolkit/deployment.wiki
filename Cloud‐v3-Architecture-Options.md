@@ -30,8 +30,8 @@ flowchart TB
     ISV -->|External APIs| Kong
     Kong -->|REST API requests| Router
     Router <-->|Routes API requests to a Console instance| Console
-    Console <-->|Profiles, devices, encrypted secrets| DB
-    Vault -->|Tenant keys; provisioning and MPS certificates / private keys| Console
+    Console <-->|Read/write profiles, devices, encrypted secrets| DB
+    Vault <-->|Tenant keys and provisioning certificates; shared MPS roots, leaves, and keys| Console
     RPCGo <-->|Provisioning profile API| Kong
     AMT -->|CIRA TCP| Kong
     Kong -->|TCP ingress| Console
@@ -44,7 +44,7 @@ flowchart TB
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance for scaling. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
 - **Database:** Stores profile information, device data, and encrypted secrets.
-- **Vault/OpenBao:** Stores tenant-specific encryption keys, provisioning certificates, and deployment-level MPS certificates and private keys.
+- **Vault/OpenBao:** Stores tenant-specific encryption keys and provisioning certificates, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
 
 ### Provisioning flow
 
@@ -59,9 +59,9 @@ flowchart TB
 
 ### Multi-tenancy and secret storage
 
-- Each tenant has its own encryption key in Vault/OpenBao.
+- Each tenant has its own encryption key and provisioning certificates in Vault/OpenBao.
 - Each tenant's profiles, devices, and encrypted credentials are logically separated in the database.
-- MPS root/leaf certificates and private keys are deployment-level and shared across tenants.
+- MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
 
 ## Option 2: Console + RPS (Remote Orchestration)
 
@@ -92,10 +92,10 @@ flowchart TB
     ISV -->|External APIs| Kong
     Kong -->|REST API requests| Router
     Router <-->|Routes requests to a Console instance| Console
-    Console <-->|Profiles, devices, encrypted credentials| DB
-    Vault -->|Provisioning and MPS certificates / private keys| Console
+    Console <-->|Read/write profiles, devices, encrypted credentials| DB
+    Vault <-->|Tenant provisioning certificates; shared MPS roots, leaves, and keys| Console
     Console <-->|Configuration / credential service APIs| RPS
-    Vault -->|Tenant encryption key| RPS
+    Vault <-->|Tenant encryption key and provisioning certificates| RPS
     RPCGo <-->|Provisioning relay over WSS| Kong
     Kong <-->|Provisioning relay over WSS| RPS
     RPS -->|Tenant-encrypted device credentials via internal APIs| Console
@@ -111,7 +111,7 @@ flowchart TB
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
 - **Database:** Stores profiles, device information, and encrypted credentials.
-- **Vault/OpenBao:** Stores tenant-specific encryption keys, provisioning certificates, and deployment-level MPS certificates and private keys.
+- **Vault/OpenBao:** Stores tenant-specific encryption keys and provisioning certificates, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
 
 ### Provisioning flow
 
@@ -127,9 +127,9 @@ RPS is optional and can be added when remote orchestration is required, without 
 
 ### Multi-tenancy and secret storage
 
-- Each tenant has its own encryption key in Vault/OpenBao.
+- Each tenant has its own encryption key and provisioning certificates in Vault/OpenBao.
 - Profiles, devices, and encrypted credentials are tenant-scoped in the database.
-- Shared MPS certificates and private keys remain at the deployment level across tenants.
+- MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
 
 ## Option 3: Console + RPS (Vault-Based Secret Storage)
 
@@ -162,10 +162,10 @@ flowchart TB
     ISV -->|External APIs| Kong
     Kong -->|REST API requests| Router
     Router <-->|Routes requests to a Console instance| Console
-    Console <-->|Profile metadata, devices, secret references| DB
-    Console <-->|Profile and management secrets| Vault
+    Console <-->|Read/write profile metadata, devices, secret references| DB
+    Console <-->|Read/write profile and management secrets| Vault
     Console -->|Provisioning configuration| RPS
-    Vault <-->|Provisioning and generated device credentials| RPS
+    Vault <-->|Tenant provisioning certificates and generated device credentials| RPS
     RPCGo <-->|Provisioning relay over WSS| Kong
     Kong <-->|Provisioning relay over WSS| RPS
     AMT -->|CIRA TCP| Kong
@@ -180,7 +180,7 @@ flowchart TB
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
 - **Database:** Stores profile/configuration data, device information, and references to secrets.
-- **Vault/OpenBao:** Stores individual secrets directly, including profile credentials, device credentials, provisioning certificates, and deployment-level MPS certificates and private keys.
+- **Vault/OpenBao:** Stores individual tenant-specific secrets directly, including profile credentials, device credentials, and provisioning certificates, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
 
 ### Provisioning flow
 
@@ -194,10 +194,10 @@ flowchart TB
 
 ### Multi-tenancy and secret storage
 
-- Tenant-specific secrets are organized and isolated within Vault/OpenBao.
+- Tenant-specific secrets, including provisioning certificates, are organized and isolated within Vault/OpenBao.
 - Database records remain tenant-scoped.
 - No tenant encryption key is required for secrets stored directly in Vault/OpenBao.
-- Deployment-level MPS certificates and private keys can remain shared across tenants.
+- MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
 
 ## Architecture comparison
 
@@ -210,7 +210,9 @@ flowchart TB
 | RPC-Go role | Local orchestration | Relay | Relay |
 | Secret storage | Encrypted database | Encrypted database | Vault/OpenBao |
 | Encryption keys | Per tenant | Per tenant | Not required for Vault-stored secrets |
+| Provisioning certificates | Per tenant | Per tenant | Per tenant |
 | Tenant isolation | Tenant-scoped database and keys | Tenant-scoped database and keys | Tenant-scoped database and Vault secrets |
 | MPS functionality | Console | Console | Console |
+| Shared MPS / transport settings | Root/leaf certificates and keys; cipher suites and TLS version | Root/leaf certificates and keys; cipher suites and TLS version | Root/leaf certificates and keys; cipher suites and TLS version |
 | CIRA routing | Kong TCP ingress to Console | Kong TCP ingress to Console | Kong TCP ingress to Console |
 | API gateway | Kong | Kong | Kong |
