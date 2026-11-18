@@ -94,11 +94,10 @@ flowchart TB
     Router <-->|Routes requests to a Console instance| Console
     Console <-->|Read/write profiles, devices, encrypted credentials| DB
     Vault <-->|Tenant provisioning certificates; shared MPS roots, leaves, and keys| Console
-    Console <-->|Configuration / credential service APIs| RPS
+    RPS -->|Read profile/config; submit encrypted passwords| Console
     Vault <-->|Tenant encryption key and provisioning certificates| RPS
     RPCGo <-->|Provisioning relay over WSS| Kong
     Kong <-->|Provisioning relay over WSS| RPS
-    RPS -->|Tenant-encrypted device credentials via internal APIs| Console
     AMT -->|CIRA TCP| Kong
     Kong -->|TCP ingress| Console
 ```
@@ -106,7 +105,7 @@ flowchart TB
 ### Component responsibilities
 
 - **Console:** Owns provisioning profile APIs, configuration APIs, and device management APIs.
-- **RPS:** Handles remote provisioning orchestration and generates random AMT, MEBx, and MPS/CIRA passwords as required.
+- **RPS:** Reads profile and provisioning configuration from Console, orchestrates remote provisioning, and generates random AMT, MEBx, and CIRA passwords.
 - **RPC-Go:** Runs in the application layer on the same machine as Intel AMT firmware and relays provisioning communication between the device and RPS through Kong, similar to Cloud-v2.
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
@@ -117,9 +116,9 @@ flowchart TB
 
 1. The ISV creates provisioning profiles through Console APIs.
 2. Console stores configuration and encrypted secrets in the database.
-3. RPS obtains the required provisioning configuration through Console's internal service APIs.
+3. RPS requests the required profile and provisioning configuration through Console's internal service APIs.
 4. RPS handles provisioning orchestration, communicating with Intel AMT through RPC-Go.
-5. RPS generates device credentials, encrypts them using the tenant encryption key, and stores them in the database through internal service interfaces.
+5. During orchestration, RPS generates random AMT, MEBx, and CIRA passwords, encrypts them with the tenant-specific encryption key, and submits them to Console's internal APIs for storage in the database.
 6. Intel AMT establishes a CIRA connection through Kong's TCP ingress to Console.
 7. Console handles device management operations.
 
@@ -164,7 +163,7 @@ flowchart TB
     Router <-->|Routes requests to a Console instance| Console
     Console <-->|Read/write profile metadata, devices, secret references| DB
     Console <-->|Read/write profile and management secrets| Vault
-    Console -->|Provisioning configuration| RPS
+    RPS -->|Read profile and provisioning configuration| Console
     Vault <-->|Tenant provisioning certificates and generated device credentials| RPS
     RPCGo <-->|Provisioning relay over WSS| Kong
     Kong <-->|Provisioning relay over WSS| RPS
@@ -175,7 +174,7 @@ flowchart TB
 ### Component responsibilities
 
 - **Console:** Owns provisioning profile APIs, configuration APIs, and device management APIs.
-- **RPS:** Handles remote provisioning orchestration and generates device credentials.
+- **RPS:** Reads profile and provisioning configuration from Console, handles remote provisioning orchestration, and generates device credentials.
 - **RPC-Go:** Runs in the application layer on the same machine as Intel AMT firmware and relays provisioning communication between the device and RPS through Kong.
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
@@ -186,9 +185,9 @@ flowchart TB
 
 1. The ISV creates provisioning profiles through Console APIs.
 2. Console stores profile/configuration metadata in the database and provisioning secrets in Vault/OpenBao.
-3. RPS retrieves the required provisioning configuration and secrets.
+3. RPS requests the required profile and provisioning configuration from Console and retrieves tenant-specific secrets from Vault/OpenBao.
 4. RPS orchestrates provisioning through RPC-Go.
-5. RPS generates device credentials and stores them directly in Vault/OpenBao.
+5. RPS generates random AMT, MEBx, and CIRA passwords and stores them directly in Vault/OpenBao.
 6. Intel AMT establishes its CIRA connection through Kong's TCP ingress to Console.
 7. Console handles device management operations, using the required device credentials from Vault/OpenBao.
 
