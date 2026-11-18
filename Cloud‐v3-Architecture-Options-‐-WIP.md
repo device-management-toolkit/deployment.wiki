@@ -108,7 +108,8 @@ flowchart TB
     Router <-->|Routes requests to a Console instance| Console
     Console <-->|Read/write profiles, devices, encrypted credentials| DB
     Vault <-->|Tenant provisioning certificates; shared MPS roots, leaves, and keys| Console
-    RPS -->|Read profile/config; submit encrypted passwords| Console
+    RPS -->|Read profile/config| Console
+    RPS -->|Tenant-encrypted AMT, MEBx, CIRA passwords| DB
     Vault <-->|Tenant encryption key and provisioning certificates| RPS
     RPCGo <-->|Provisioning relay over WSS| Kong
     Kong <-->|Provisioning relay over WSS| RPS
@@ -132,7 +133,7 @@ flowchart TB
 2. Console stores configuration and encrypted secrets in the database.
 3. RPS requests the required profile and provisioning configuration through Console's internal service APIs.
 4. RPS handles provisioning orchestration, communicating with Intel AMT through RPC-Go.
-5. During orchestration, RPS generates random AMT, MEBx, and CIRA passwords, encrypts them with the tenant-specific encryption key, and submits them to Console's internal APIs for storage in the database.
+5. During orchestration, RPS generates random AMT, MEBx, and CIRA passwords, encrypts them with the tenant-specific encryption key, and writes them directly to the database.
 6. Intel AMT establishes a CIRA connection through Kong's TCP ingress to Console.
 7. Console handles device management operations.
 
