@@ -7,7 +7,7 @@ DMT Cloud-v3 makes Console the primary component, replacing MPS and owning provi
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Clients[Clients]
         ISV[ISV / Application]
         subgraph Device[Managed device: same machine]
@@ -68,7 +68,7 @@ flowchart LR
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Clients[Clients]
         ISV[ISV / Application]
         subgraph Device[Managed device: same machine]
@@ -138,7 +138,7 @@ This option is similar to Cloud-v2, except Console replaces MPS and also owns th
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Clients[Clients]
         ISV[ISV / Application]
         subgraph Device[Managed device: same machine]
