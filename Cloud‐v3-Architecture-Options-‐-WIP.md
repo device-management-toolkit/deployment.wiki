@@ -58,15 +58,6 @@ flowchart TB
 - **Database:** Stores profile information, device data, and encrypted secrets.
 - **Vault/OpenBao:** Stores tenant-specific encryption keys and provisioning certificates, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
 
-### Provisioning flow
-
-1. The ISV creates a provisioning profile using Console APIs.
-2. Console stores profile information and encrypted secrets in the database.
-3. RPC-Go receives the complete provisioning profile, including required secrets.
-4. RPC-Go orchestrates provisioning with Intel AMT locally.
-5. After activation, Intel AMT establishes a CIRA connection through Kong's TCP ingress to Console.
-6. Console handles device management operations.
-
 **RPS is not used in this option.**
 
 ### Multi-tenancy and secret storage
@@ -210,21 +201,3 @@ flowchart TB
 - Database records remain tenant-scoped.
 - No tenant encryption key is required for secrets stored directly in Vault/OpenBao.
 - MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
-
-## Architecture comparison
-
-| Area | Option 1 | Option 2 | Option 3 |
-|---|---|---|---|
-| Profile APIs | Console | Console | Console |
-| Management APIs | Console | Console | Console |
-| Provisioning orchestration | RPC-Go | RPS | RPS |
-| RPS required | No | Yes | Yes |
-| RPC-Go role | Local orchestration | Relay | Relay |
-| Secret storage | Encrypted database | Encrypted database | Vault/OpenBao |
-| Encryption keys | Per tenant | Per tenant | Not required for Vault-stored secrets |
-| Provisioning certificates | Per tenant | Per tenant | Per tenant |
-| Tenant isolation | Tenant-scoped database and keys | Tenant-scoped database and keys | Tenant-scoped database and Vault secrets |
-| MPS functionality | Console | Console | Console |
-| Shared MPS / transport settings | Root/leaf certificates and keys; cipher suites and TLS version | Root/leaf certificates and keys; cipher suites and TLS version | Root/leaf certificates and keys; cipher suites and TLS version |
-| CIRA routing | Kong TCP ingress to Console | Kong TCP ingress to Console | Kong TCP ingress to Console |
-| API gateway | Kong | Kong | Kong |
