@@ -1,6 +1,20 @@
 # DMT Cloud-v3 Architecture Options
 
-DMT Cloud-v3 makes Console the primary component, replacing MPS and owning provisioning profile, configuration, and device management APIs. The three deployment options below vary provisioning orchestration and secret storage to address the ISV requirement to reduce calls to external secret providers. RPS is optional when customers need remote orchestration; Options 2 and 3 can add it without redeploying an existing Console environment.
+I wanted to clarify the requirements and provide some context behind the proposed Cloud-v3 architecture, especially around Vault.
+
+First, DMT is an open-source toolkit that provides building blocks for ISVs to integrate Intel vPro/ISM manageability into their solutions. The requirements are largely driven by feedback from these ISVs and customers.
+
+One of the recurring requests has been to reduce the number of calls to external secret providers. Since we're not delivering DMT as a hosted product, we don't have our own production cost benchmarks. However, customers have raised this as a cost consideration.
+
+Another internal solution also follows a similar approach, where certificates and encryption keys are stored in a secret manager, while other sensitive information is encrypted and stored in the database.
+
+From a deployment perspective, I'd like to see three options supported in Cloud-v3. The third option would retain the existing Vault-based secret storage approach for customers who prefer to store all their secrets directly in Vault/OpenBao.
+
+The intent is not to move away from Vault entirely, but to provide flexibility based on customer requirements and deployment preferences.
+
+I've outlined the three options in the attached architecture proposal for discussion.
+
+In Cloud-v3, Console replaces MPS as the primary component and owns provisioning profile, configuration, and device management APIs. The options below vary orchestration and secret storage; RPS can be added in Options 2 and 3 without redeploying an existing Console environment.
 
 ## Option 1: Console + RPC-Go (Local Orchestration)
 
