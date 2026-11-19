@@ -204,3 +204,5 @@ flowchart TB
 ## Review - Divneil (19.November.2026)
 
 - Pls remove `rpc-go` from Option2. It is remote orchestration. I understand that in remote provisioning, AMT onboarding on the network allows it to find RPS, and this configuration is not driven by `rpc-go`
+
+- Pls clarify if Option3 is Remote or local orchestration or both
