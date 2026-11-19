@@ -200,3 +200,7 @@ flowchart TB
 - Database records remain tenant-scoped.
 - No tenant encryption key is required for secrets stored directly in Vault/OpenBao.
 - MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
+
+## Review - Divneil (19.November.2026)
+
+- Pls remove `rpc-go` from Option2. It is remote orchestration. I understand that in remote provisioning, AMT onboarding on the network allows it to find RPS, and this configuration is not driven by `rpc-go`
