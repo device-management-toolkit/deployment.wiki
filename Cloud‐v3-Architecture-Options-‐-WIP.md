@@ -205,4 +205,12 @@ flowchart TB
 
 - Pls remove `rpc-go` from Option2. It is remote orchestration. I understand that in remote provisioning, AMT onboarding on the network allows it to find RPS, and this configuration is not driven by `rpc-go`
 
+[Amarnath] rpc-go stays in Option 2. RPS sends the activation commands to rpc-go over the
+websocket, and rpc-go runs them against the local AMT. That is different from AMT finding RPS on
+its own over CIRA/DNS, which is the AMT to Kong line, not rpc-go.
+
 - Pls clarify if Option3 is Remote or local orchestration or both
+
+[Amarnath] It is both. rpc-go can activate directly against Console, same as Option 1, and it can
+also go through RPS for remote orchestration, same as Option 2. Only the secret storage is
+different in Option 3.
