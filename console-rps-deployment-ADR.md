@@ -126,6 +126,16 @@ authenticates these calls with the shared service token from
 
 - [Console + RPS Deployment Design](https://github.com/device-management-toolkit/deployment/wiki/console-rps-deployment-design)
 
+## Revision log
+
+- **18-Sep-2026**: Initial proposal. First design, Separate DB, Single Vault model, Console and RPS maintain independent databases while secrets remain in the shared Vault, aligned with Cloud v2 architecture. From [deployment#614](https://github.com/device-management-toolkit/deployment/issues/614).
+- **16-Oct-2026**: Single DB, Single Vault model added on 28-Oct-2026: Console and RPS share a common database for configuration while secrets continue to be stored in Vault.
+- **06-Nov-2026**: Single DB, Secrets in DB, Keys/Certificates in Vault proposed. Console becomes custodian of configuration and device secrets, while Vault retains encryption keys and certificates.
+- **17-Nov-2026**: Envelope Encryption as a Service (EaaS) proposal introduced. Vault stores domain master keys; database stores encrypted data and wrapped DEKs. Separate security domains envisioned for Console and RPS.
+- **19-Nov-2026**: Provisioning certificate storage options formally evaluated. Three alternatives analyzed: whole certificate in Vault, encrypted certificate in DB with password in Vault, and split storage with private key in Vault and certificate chain in DB. Recommendation initially made toward Option 3.
+- **23-Nov-2026**: Requirement added to support two Console + RPS deployment models: (1) DB stores encrypted secrets and Vault stores tenant keys/certificates; (2) DB stores profiles/devices while Vault stores secrets and certificates. Original commitment covered only one console + RPS model. Additional estimation required. Final security sign-off requested.
+
+
 ## Review Comments - Divneil (5/November/2026)
 
 The current proposal makes "Console" the sole custodian of all device and profile secrets.
