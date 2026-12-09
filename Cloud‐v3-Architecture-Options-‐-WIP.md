@@ -42,8 +42,8 @@ flowchart TB
     ISV -->|External APIs| Kong
     Kong -->|REST API requests| Router
     Router <-->|Routes API requests to a Console instance| Console
-    Console <-->|Read/write profiles, devices, encrypted secrets| DB
-    Vault <-->|Tenant keys and provisioning certificates; shared MPS roots, leaves, and keys| Console
+    Console <-->|Read/write profiles, devices, encrypted secrets and provisioning certificates| DB
+    Vault <-->|Tenant keys and provisioning certificate passwords; shared MPS roots, leaves, and keys| Console
     RPCGo <-->|Provisioning profile API| Kong
     AMT -->|CIRA TCP| Kong
     Kong -->|TCP ingress| Console
@@ -55,14 +55,14 @@ flowchart TB
 - **RPC-Go:** Runs in the application layer on the same machine as Intel AMT firmware and orchestrates provisioning locally. The complete provisioning profile, including required secrets, is securely sent to the device.
 - **MPS-Router (standalone DMT service):** Routes API requests to the appropriate Console instance for scaling. CIRA reaches Console through Kong's TCP ingress.
 - **Kong:** API gateway for external APIs.
-- **Database:** Stores profile information, device data, and encrypted secrets.
-- **Vault/OpenBao:** Stores tenant-specific encryption keys and provisioning certificates, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
+- **Database:** Stores profile information, device data, encrypted secrets, and provisioning certificates.
+- **Vault/OpenBao:** Stores tenant-specific encryption keys and provisioning certificate passwords, plus shared deployment-level MPS root/leaf certificates and root/leaf keys.
 
 **RPS is not used in this option.**
 
 ### Multi-tenancy and secret storage
 
-- Each tenant has its own encryption key and provisioning certificates in Vault/OpenBao.
+- Each tenant has its own encryption key and provisioning certificate passwords in Vault/OpenBao; provisioning certificates are stored in the database.
 - Each tenant's profiles, devices, and encrypted credentials are logically separated in the database.
 - MPS root/leaf certificates and root/leaf keys are shared across tenants. Cipher suites and TLS version are also common to all tenants.
 
