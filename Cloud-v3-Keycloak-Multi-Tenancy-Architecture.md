@@ -205,18 +205,26 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
+    participant O as Operator or script
+    participant K as Keycloak
     participant R as RPC-Go on the device
     participant G as Kong
     participant C as Console
     participant A as AMT firmware
+    O->>K: Request a token for the tenant user (password grant, reference setup)
+    K-->>O: Access token that carries the tenantid claim
+    O->>R: Run activate with the access token
     R->>G: GET /api/v1/admin/profiles/export/PROFILE?domainName=DOMAIN, Bearer access token
-    G->>C: Same request with x-tenant-id from the token
+    G->>G: jwt plugin verifies the token, x-tenant-id is set from the claim
+    G->>C: Same request with x-tenant-id
     C-->>R: The tenant's own profile, CIRA config and domain certificate
     R->>A: Activate (ACM), configure network, TLS and CIRA locally
     R->>G: Register or update the device (PATCH), Bearer access token
     G->>C: With x-tenant-id
     C->>C: Store the device with tenantid
 ```
+
+RPC-Go cannot sign in to Keycloak itself, so the token is obtained outside it, by the operator or a script that holds the tenant user's credentials, and handed to RPC-Go. The token then decides the tenant for every call RPC-Go makes. Because the password grant is off by default, the token request only works in a deployment that has enabled it.
 
 A tenant can only activate with profiles and domains in its own tenant. Asking for another tenant's profile name returns not found.
 
